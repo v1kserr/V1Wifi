@@ -1,0 +1,10 @@
+# V1Wifi Python Dependencies (Python >= 3.10)
+#
+# Проект намеренно использует только стандартную библиотеку Python
+# (json, csv, dataclasses, pathlib, re, shutil, subprocess, tempfile, unicodedata).
+# Внешние PyPI-пакеты для запуска НЕ требуются, поэтому `sudo python3 main.py`
+# работает сразу после клонирования без конфликтов с системным Python.
+#
+# Опциональные инструменты для разработки и тестирования (раскомментируйте при необходимости):
+# pytest>=8.0
+# ruff>=0.6

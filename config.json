@@ -1,0 +1,21 @@
+{
+  "default_interface": "",
+  "auto_select_adapter": true,
+  "auto_enable_monitor": true,
+  "auto_restore_managed": true,
+  "auto_kill_conflicts": false,
+  "enable_notifications": true,
+  "default_target_bssid": "",
+  "default_client_mac": "",
+  "default_channel": "",
+  "spammer_max_count": 50,
+  "deauth_packet_count": 0,
+  "scan_band": "bg",
+  "quick_scan_seconds": 10,
+  "wps_scan_seconds": 15,
+  "pixie_timeout_seconds": 45,
+  "pixie_tool": "auto",
+  "captures_dir": "captures",
+  "reports_dir": "reports",
+  "log_file": "reports/v1wifi.log"
+}

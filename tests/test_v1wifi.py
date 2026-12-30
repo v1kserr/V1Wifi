@@ -1,0 +1,246 @@
+"""Автотесты основных модулей, парсеров, OUI, аудита, Watchlist, CLI и UI V1Wifi."""
+
+from __future__ import annotations
+
+import io
+import json
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
+
+import main
+import v1wifi.audit as audit
+import v1wifi.channels as channels
+import v1wifi.core as core
+import v1wifi.handshake as handshake
+import v1wifi.oui as oui
+import v1wifi.ui as ui
+import v1wifi.watchlist as watchlist
+import v1wifi.wps as wps
+
+
+class V1WifiCoreTests(unittest.TestCase):
+    """Тесты валидации, выбора адаптера, CSV-парсера, OUI и переключателя monitor."""
+
+    def test_validators(self) -> None:
+        self.assertTrue(core.is_valid_mac("AA:BB:CC:DD:EE:FF"))
+        self.assertFalse(core.is_valid_mac("invalid-mac"))
+        self.assertTrue(core.is_valid_channel("6"))
+        self.assertTrue(core.is_valid_channel("36"))
+        self.assertFalse(core.is_valid_channel("999"))
+        self.assertTrue(core.is_valid_iface_name("wlan0mon"))
+        self.assertFalse(core.is_valid_iface_name("wlan0;ls"))
+        self.assertEqual(core.parse_int_in_range("12", 1, 50), 12)
+        self.assertIsNone(core.parse_int_in_range("99", 1, 50))
+
+    def test_oui_lookup_and_random_mac(self) -> None:
+        self.assertEqual(oui.normalize_oui_prefix("aa:bb:cc:dd:ee:ff"), "AABBCC")
+        self.assertTrue(oui.is_locally_administered_mac("02:11:22:33:44:55"))
+        self.assertFalse(oui.is_locally_administered_mac("00:11:22:33:44:55"))
+        self.assertNotEqual(oui.lookup_vendor("50:FF:20:11:22:33"), "Unknown")
+        self.assertEqual(oui.lookup_vendor("02:99:88:77:66:55"), "Random/Local MAC")
+
+    def test_pick_preferred_interface_priority(self) -> None:
+        managed = [
+            core.WirelessInterface(name="wlan0", mode="managed", is_usb=False),
+            core.WirelessInterface(name="wlan1", mode="managed", is_usb=True),
+        ]
+        self.assertEqual(core._pick_preferred_interface(managed, prefer_monitor=True).name, "wlan1")
+
+        with_mon = [
+            core.WirelessInterface(name="wlan0", mode="monitor", is_usb=False),
+            core.WirelessInterface(name="wlan1", mode="managed", is_usb=True),
+        ]
+        self.assertEqual(core._pick_preferred_interface(with_mon, prefer_monitor=True).name, "wlan0")
+
+    def test_parse_airodump_csv_and_numbered_choice(self) -> None:
+        sample_csv = (
+            "BSSID, First time seen, Last time seen, channel, Speed, Privacy, Cipher, "
+            "Authentication, Power, # beacons, # IV, LAN IP, ID-length, ESSID, Key\n"
+            "AA:BB:CC:DD:EE:01, 2026-01-01 00:00:00, 2026-01-01 00:00:10, 6, 130, WPA2, CCMP, PSK, -40, 20, 0, 0.0.0.0, 7, HomeNet,\n"
+            "AA:BB:CC:DD:EE:02, 2026-01-01 00:00:00, 2026-01-01 00:00:10, 11, 130, WPA2, CCMP, PSK, -65, 10, 0, 0.0.0.0, 8, OfficeAP,\n"
+            "\n"
+            "Station MAC, First time seen, Last time seen, Power, # packets, BSSID, Probed ESSIDs\n"
+            "11:22:33:44:55:66, 2026-01-01 00:00:01, 2026-01-01 00:00:09, -50, 12, AA:BB:CC:DD:EE:01, HomeNet\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            csv_path = Path(td) / "scan-01.csv"
+            csv_path.write_text(sample_csv, encoding="utf-8")
+            nets = core.parse_airodump_csv(csv_path)
+
+        self.assertEqual(len(nets), 2)
+        self.assertEqual(nets[0].essid, "HomeNet")
+        self.assertEqual(len(nets[0].clients), 1)
+        self.assertEqual(nets[0].clients[0].mac, "11:22:33:44:55:66")
+
+        with patch.object(core, "scan_wifi_networks", return_value=nets), patch("builtins.input", return_value="2"):
+            picked = core.choose_target_network("wlan0mon")
+        self.assertIsNotNone(picked)
+        assert picked is not None
+        self.assertEqual(picked.essid, "OfficeAP")
+
+        with tempfile.TemporaryDirectory() as td:
+            csv_path = Path(td) / "probes-01.csv"
+            csv_path.write_text(
+                sample_csv + "22:33:44:55:66:77, 2026-01-01 00:00:01, 2026-01-01 00:00:05, -48, 4, (not associated), CorpGuest, Home5G\n",
+                encoding="utf-8",
+            )
+            probes = core.parse_probe_requests(csv_path)
+        self.assertEqual(len(probes), 2)
+        self.assertIn("CorpGuest", probes[0].probed_essids)
+
+    def test_iw_phy_parser_save_config_and_notifications(self) -> None:
+        phy_sample = """Wiphy phy1
+\tSupported interface modes:
+\t\t * managed
+\t\t * monitor
+\tBand 1:
+\t\tFrequencies:
+\t\t\t* 2412 MHz [1] (20.0 dBm)
+\tBand 2:
+\t\tFrequencies:
+\t\t\t* 5180 MHz [36] (20.0 dBm)
+"""
+        caps = core.parse_iw_phy_info("phy1", phy_sample)
+        self.assertTrue(caps.supports_monitor)
+        self.assertTrue(caps.supports_2ghz)
+        self.assertTrue(caps.supports_5ghz)
+        self.assertFalse(caps.supports_6ghz)
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "config.json"
+            self.assertTrue(core.save_config({"scan_band": "abg"}, config_path=cfg_path))
+            loaded = core.load_config(config_path=cfg_path)
+            self.assertEqual(loaded["scan_band"], "abg")
+
+        with patch.dict("os.environ", {"DISPLAY": ":0"}), \
+             patch("shutil.which", return_value="/usr/bin/notify-send"), \
+             patch("subprocess.run") as mock_run:
+            self.assertTrue(core.send_desktop_notification("Test", "Body"))
+        mock_run.assert_called_once()
+
+    def test_toggle_and_restore_with_network_manager(self) -> None:
+        ifaces_managed = [core.WirelessInterface(name="wlan0", mode="managed")]
+        ifaces_monitor = [core.WirelessInterface(name="wlan0mon", mode="monitor")]
+
+        with patch.object(core, "list_wireless_interfaces", side_effect=[ifaces_managed, ifaces_managed, ifaces_monitor]), \
+             patch.object(core, "run_bash", return_value=0) as mock_run:
+            result = core.toggle_monitor_mode(iface_name="wlan0", config={"default_interface": ""})
+
+        mock_run.assert_called_once_with("monitor", "1", "wlan0", quiet=True)
+        self.assertEqual(result, "wlan0mon")
+
+        core._SESSION_KILLED_SERVICES = True
+        with patch.object(core, "list_wireless_interfaces", return_value=ifaces_monitor), \
+             patch.object(core, "set_monitor_mode", return_value="wlan0"), \
+             patch.object(core, "_is_network_manager_inactive", return_value=True), \
+             patch.object(core, "run_bash", return_value=0) as mock_restore:
+            core.restore_managed_interfaces(config={"auto_restore_managed": True}, interactive=False)
+        mock_restore.assert_called_once_with("monitor", "restore", quiet=True)
+        core._SESSION_MONITOR_IFACES.clear()
+        core._SESSION_KILLED_SERVICES = False
+
+
+class V1WifiModulesTests(unittest.TestCase):
+    """Тесты WPS, каналов, handshake/.hc22000, Security Audit, Watchlist и UI/CLI."""
+
+    def test_wps_wash_and_pixie_analysis(self) -> None:
+        wash_sample = "\n".join([
+            json.dumps({"bssid": "AA:BB:CC:DD:EE:01", "channel": 6, "rssi": -45, "wps_version": "2.0", "wps_locked": False, "essid": "LabAP"}),
+            json.dumps({"bssid": "AA:BB:CC:DD:EE:02", "channel": 11, "rssi": -70, "wps_version": "1.0", "wps_locked": True, "essid": "LockedAP"}),
+        ])
+        targets = wps.parse_wash_output(wash_sample)
+        self.assertEqual(len(targets), 2)
+        self.assertFalse(targets[0].locked)
+        self.assertTrue(targets[1].locked)
+
+        self.assertEqual(wps.analyze_pixie_output("[+] WPS pin: 12345670\n[+] WPA PSK: secret")[0], "VULNERABLE")
+        self.assertEqual(wps.analyze_pixie_output("[-] WPS pin not found")[0], "NOT_VULNERABLE")
+        self.assertEqual(wps.analyze_pixie_output("[!] AP locked")[0], "LOCKED")
+        self.assertEqual(wps.analyze_pixie_output("pixiewps: command not found")[0], "MISSING_PIXIEWPS")
+
+    def test_channel_analyzer_and_recommendations(self) -> None:
+        nets = [
+            core.WifiNetwork("AA:BB:CC:DD:EE:01", "1", -45, "WPA2", "CCMP", "PSK", 10, "Net1"),
+            core.WifiNetwork("AA:BB:CC:DD:EE:02", "1", -55, "WPA2", "CCMP", "PSK", 10, "Net2"),
+            core.WifiNetwork("AA:BB:CC:DD:EE:03", "6", -60, "WPA2", "CCMP", "PSK", 10, "Net3"),
+            core.WifiNetwork("AA:BB:CC:DD:EE:04", "36", -50, "WPA2", "CCMP", "PSK", 10, "Net5G"),
+        ]
+        stats = channels.analyze_channel_load(nets)
+        self.assertEqual(len(stats), 3)
+        best_24, best_5 = channels.recommend_channels(stats)
+        self.assertEqual(best_24[0], 11)
+        self.assertIn(40, best_5)
+
+    def test_handshake_verify_and_hc22000_missing_file(self) -> None:
+        res = handshake.verify_capture_file(Path("/nonexistent/file.cap"))
+        self.assertFalse(res.valid)
+        ok, _, count, _ = handshake.convert_to_hc22000(Path("/nonexistent/file.cap"))
+        self.assertFalse(ok)
+        self.assertEqual(count, 0)
+
+    def test_security_audit_and_html_markdown_export(self) -> None:
+        nets = [
+            core.WifiNetwork("50:FF:20:00:00:01", "6", -40, "OPN", "", "", 10, "OpenCafe"),
+            core.WifiNetwork("50:FF:20:00:00:02", "11", -55, "WPA3", "CCMP", "SAE", 10, "SecureHome"),
+        ]
+        wps_open = [wps.WpsTarget("50:FF:20:00:00:02", "11", -55, "2.0", False, "SecureHome")]
+        entries = audit.build_audit_entries(nets, wps_open)
+        self.assertEqual(entries[0].risk, "CRITICAL")
+        self.assertEqual(entries[1].risk, "HIGH")  # Из-за незаблокированного WPS
+
+        with tempfile.TemporaryDirectory() as td:
+            json_p, md_p, html_p = audit.export_audit_reports(entries, td)
+            self.assertTrue(json_p.is_file())
+            self.assertIn("OpenCafe", md_p.read_text(encoding="utf-8"))
+            self.assertIn("<html", html_p.read_text(encoding="utf-8"))
+
+    def test_watchlist_anomaly_detection(self) -> None:
+        base_nets = [
+            core.WifiNetwork(
+                "50:FF:20:00:00:01",
+                "6",
+                -45,
+                "WPA2",
+                "CCMP",
+                "PSK",
+                10,
+                "CorpWiFi",
+                [core.WifiClient("A4:83:E7:00:00:01", -50, 5, "50:FF:20:00:00:01")],
+            )
+        ]
+        baseline = watchlist.build_baseline(base_nets)
+        current_nets = [
+            core.WifiNetwork(
+                "02:AA:BB:CC:DD:EE",
+                "6",
+                -35,
+                "OPN",
+                "",
+                "",
+                10,
+                "CorpWiFi",
+                [core.WifiClient("B8:27:EB:00:00:02", -55, 3, "02:AA:BB:CC:DD:EE")],
+            )
+        ]
+        alerts = watchlist.detect_anomalies(baseline, current_nets)
+        kinds = {a.kind for a in alerts}
+        self.assertIn("EVIL_TWIN", kinds)
+        self.assertIn("NEW_CLIENT", kinds)
+
+    def test_menu_box_alignment_and_cli_version(self) -> None:
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            main._render_menu()
+        box_lines = [line for line in buf.getvalue().splitlines() if line.startswith(("╭", "│", "├", "╰"))]
+        self.assertEqual({ui.display_width(line) for line in box_lines}, {76})
+
+        with redirect_stdout(io.StringIO()):
+            rc = main.main(["--version"])
+        self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

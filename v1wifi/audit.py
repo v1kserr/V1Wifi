@@ -1,0 +1,279 @@
+"""Модуль аудита безопасности Wi-Fi сетей с экспортом отчётов в JSON, Markdown и HTML."""
+
+from __future__ import annotations
+
+import html
+import json
+import shutil
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+
+from v1wifi.core import (
+    WifiNetwork,
+    ensure_dir,
+    ensure_monitor_interface,
+    load_config,
+    prompt_with_default,
+    scan_wifi_networks,
+    warn_if_unsupported_band,
+)
+from v1wifi.oui import lookup_vendor
+from v1wifi.ui import CYAN, GREEN, RED, WHITE, YELLOW, print_gradient_banner, style
+from v1wifi.wps import WpsTarget, scan_wps_targets
+
+BANNER = r'''
+░█████╗░██╗░░░██╗██████╗░██╗████████╗
+██╔══██╗██║░░░██║██╔══██╗██║╚══██╔══╝
+███████║██║░░░██║██║░░██║██║░░░██║░░░
+██╔══██║██║░░░██║██║░░██║██║░░░██║░░░
+██║░░██║╚██████╔╝██████╔╝██║░░░██║░░░
+╚═╝░░╚═╝░╚═════╝░╚═════╝░╚═╝░░░╚═╝░░░
+'''
+
+RISK_ORDER = {"CRITICAL": 0, "HIGH": 1, "MEDIUM": 2, "LOW": 3, "OK": 4}
+
+
+@dataclass(frozen=True)
+class NetworkAuditEntry:
+    """Результат оценки безопасности одной точки доступа."""
+
+    bssid: str
+    essid: str
+    vendor: str
+    channel: str
+    power: int
+    encryption: str
+    wps_status: str
+    pmf_note: str
+    risk: str
+    findings: list[str]
+    recommendation: str
+
+
+def evaluate_network_security(
+    net: WifiNetwork,
+    wps_target: WpsTarget | None = None,
+) -> NetworkAuditEntry:
+    """Оценивает уровень защищённости точки доступа и формирует рекомендации."""
+    enc_raw = f"{net.privacy} {net.cipher} {net.auth}".upper()
+    enc_display = f"{net.privacy} {net.cipher}".strip() or "OPEN"
+    vendor = lookup_vendor(net.bssid, max_len=24)
+
+    findings: list[str] = []
+    recs: list[str] = []
+    risk = "LOW"
+    pmf_note = "Не требуется/опц. (802.11w)"
+
+    if "OPN" in enc_raw or not net.privacy.strip():
+        risk = "CRITICAL"
+        findings.append("Сеть без шифрования (Open)")
+        recs.append("Включите шифрование WPA2-PSK (AES/CCMP) или WPA3-SAE")
+    elif "WEP" in enc_raw:
+        risk = "CRITICAL"
+        findings.append("Устаревший и взламываемый протокол WEP")
+        recs.append("Срочно перейдите с WEP на WPA2/WPA3-AES")
+    elif "SAE" in enc_raw or "WPA3" in enc_raw:
+        risk = "OK"
+        pmf_note = "Защищён (PMF 802.11w)"
+        findings.append("Современный стандарт WPA3 / SAE (PMF обязателен)")
+    elif "TKIP" in enc_raw or ("WPA" in enc_raw and "WPA2" not in enc_raw):
+        risk = "MEDIUM"
+        findings.append("Устаревший режим WPA/TKIP")
+        recs.append("Переключите роутер на чистый WPA2-CCMP (AES) или WPA3")
+    else:
+        risk = "LOW"
+        findings.append("WPA2-AES (CCMP)")
+        recs.append("При поддержке роутером включите PMF (802.11w) / WPA3")
+
+    if wps_target is None:
+        wps_status = "Не проверен / Выкл"
+    elif wps_target.locked:
+        wps_status = f"WPS {wps_target.wps_version} (Locked)"
+        findings.append("WPS включён, но заблокирован (Locked)")
+    else:
+        wps_status = f"WPS {wps_target.wps_version} (Открыт)"
+        findings.append("WPS активен и не заблокирован (риск Pixie Dust / PIN)")
+        recs.append("Отключите WPS в веб-интерфейсе роутера")
+        if risk in {"LOW", "OK"}:
+            risk = "HIGH"
+
+    if net.essid == "<скрытая сеть>":
+        findings.append("Скрытый ESSID (не защищает от обнаружения)")
+
+    recommendation = "; ".join(dict.fromkeys(recs)) if recs else "Конфигурация соответствует рекомендациям."
+    return NetworkAuditEntry(
+        bssid=net.bssid,
+        essid=net.essid,
+        vendor=vendor,
+        channel=net.channel,
+        power=net.power,
+        encryption=enc_display,
+        wps_status=wps_status,
+        pmf_note=pmf_note,
+        risk=risk,
+        findings=findings,
+        recommendation=recommendation,
+    )
+
+
+def build_audit_entries(
+    networks: list[WifiNetwork],
+    wps_targets: list[WpsTarget] | None = None,
+) -> list[NetworkAuditEntry]:
+    """Строит отсортированный по уровню риска список аудита для всех сетей."""
+    wps_map = {t.bssid: t for t in (wps_targets or [])}
+    entries = [evaluate_network_security(net, wps_map.get(net.bssid)) for net in networks]
+    return sorted(entries, key=lambda e: (RISK_ORDER.get(e.risk, 9), -e.power))
+
+
+def render_markdown_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
+    """Генерирует отчёт аудита безопасности в формате Markdown."""
+    lines = [
+        "# Отчёт аудита безопасности Wi-Fi (V1Wifi)",
+        "",
+        f"- **Дата:** {generated_at}",
+        f"- **Проверено сетей:** {len(entries)}",
+        f"- **С высоким/критическим риском:** {sum(1 for e in entries if e.risk in {'CRITICAL', 'HIGH'})}",
+        "",
+        "| Риск | ESSID | BSSID | Вендор | CH | Шифрование | WPS | Рекомендация |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+    ]
+    for e in entries:
+        lines.append(
+            f"| **{e.risk}** | {e.essid} | `{e.bssid}` | {e.vendor} | {e.channel} | "
+            f"{e.encryption} | {e.wps_status} | {e.recommendation} |"
+        )
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
+    """Генерирует автономный HTML-отчёт аудита безопасности."""
+    risk_colors = {
+        "CRITICAL": "#ef4444",
+        "HIGH": "#f97316",
+        "MEDIUM": "#eab308",
+        "LOW": "#38bdf8",
+        "OK": "#22c55e",
+    }
+    rows_html: list[str] = []
+    for e in entries:
+        color = risk_colors.get(e.risk, "#94a3b8")
+        rows_html.append(
+            "<tr>"
+            f"<td><span class='badge' style='background:{color}'>{html.escape(e.risk)}</span></td>"
+            f"<td>{html.escape(e.essid)}</td>"
+            f"<td><code>{html.escape(e.bssid)}</code></td>"
+            f"<td>{html.escape(e.vendor)}</td>"
+            f"<td>{html.escape(e.channel)}</td>"
+            f"<td>{html.escape(e.encryption)}</td>"
+            f"<td>{html.escape(e.wps_status)}</td>"
+            f"<td>{html.escape(e.recommendation)}</td>"
+            "</tr>"
+        )
+
+    high_count = sum(1 for e in entries if e.risk in {"CRITICAL", "HIGH"})
+    return f"""<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>V1Wifi Security Audit Report</title>
+<style>
+  body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 24px; }}
+  h1 {{ color: #38bdf8; margin-bottom: 6px; }}
+  .meta {{ color: #94a3b8; margin-bottom: 20px; }}
+  .cards {{ display: flex; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }}
+  .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px 20px; min-width: 180px; }}
+  .card strong {{ display: block; font-size: 24px; color: #f8fafc; }}
+  table {{ width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; }}
+  th, td {{ padding: 10px 12px; border-bottom: 1px solid #334155; text-align: left; font-size: 14px; }}
+  th {{ background: #0b1324; color: #38bdf8; }}
+  .badge {{ color: #0f172a; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 12px; }}
+  code {{ color: #a5f3fc; }}
+</style>
+</head>
+<body>
+  <h1>V1Wifi — Отчёт аудита безопасности 802.11</h1>
+  <div class="meta">Сформирован: {html.escape(generated_at)}</div>
+  <div class="cards">
+    <div class="card"><span>Всего сетей</span><strong>{len(entries)}</strong></div>
+    <div class="card"><span>Высокий/Крит. риск</span><strong>{high_count}</strong></div>
+  </div>
+  <table>
+    <thead>
+      <tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr>
+    </thead>
+    <tbody>
+      {''.join(rows_html)}
+    </tbody>
+  </table>
+</body>
+</html>
+"""
+
+
+def export_audit_reports(entries: list[NetworkAuditEntry], reports_dir_name: str) -> tuple[Path, Path, Path]:
+    """Сохраняет отчёт аудита в форматах JSON, Markdown и HTML."""
+    reports_dir = ensure_dir(reports_dir_name)
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    now_iso = datetime.now().isoformat(timespec="seconds")
+
+    json_path = reports_dir / f"security_audit_{stamp}.json"
+    md_path = reports_dir / f"security_audit_{stamp}.md"
+    html_path = reports_dir / f"security_audit_{stamp}.html"
+
+    json_path.write_text(
+        json.dumps({"generated_at": now_iso, "entries": [asdict(e) for e in entries]}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    md_path.write_text(render_markdown_report(entries, now_iso), encoding="utf-8")
+    html_path.write_text(render_html_report(entries, now_iso), encoding="utf-8")
+    return json_path, md_path, html_path
+
+
+def main(band_override: str | None = None) -> None:
+    """Сканирует сети, оценивает их безопасность и сохраняет отчёт в JSON/MD/HTML."""
+    print_gradient_banner(BANNER, "Аудит безопасности сетей и экспорт отчёта (HTML / Markdown)")
+    config = load_config()
+
+    iface = ensure_monitor_interface(config)
+    if not iface:
+        return
+
+    default_band = band_override or str(config.get("scan_band", "bg"))
+    band = prompt_with_default("Диапазон аудита (bg=2.4ГГц, a=5ГГц, abg=оба)", default_band).lower()
+    if band not in {"bg", "a", "abg"}:
+        band = "bg"
+    warn_if_unsupported_band(iface, band)
+
+    networks = scan_wifi_networks(iface, band=band)
+    if not networks:
+        print("[!] Сети не обнаружены.")
+        return
+
+    wps_targets: list[WpsTarget] = []
+    if shutil.which("wash"):
+        check_wps = input("Проверить также наличие открытого WPS (через wash)? (Y/n): ").strip().lower()
+        if check_wps not in {"n", "no", "н", "нет"}:
+            wps_sec = int(config.get("wps_scan_seconds", 12))
+            wps_targets = scan_wps_targets(iface, min(wps_sec, 12))
+
+    entries = build_audit_entries(networks, wps_targets)
+
+    print("\nРезультаты аудита безопасности:")
+    print(f"{'РИСК':<9} {'BSSID':<18} {'CH':<4} {'ENC':<12} {'Вендор':<15} {'ESSID'}")
+    print("-" * 82)
+    for e in entries:
+        color = RED if e.risk in {"CRITICAL", "HIGH"} else (YELLOW if e.risk == "MEDIUM" else GREEN)
+        print(f"{style(f'{e.risk:<9}', color)} {e.bssid:<18} {e.channel:<4} {e.encryption[:12]:<12} {e.vendor[:15]:<15} {e.essid}")
+
+    json_p, md_p, html_p = export_audit_reports(entries, str(config.get("reports_dir", "reports")))
+    print(style("\n[+] Отчёты сохранены:", WHITE))
+    print(f"  ● JSON     : {json_p}")
+    print(f"  ● Markdown : {md_p}")
+    print(f"  ● HTML     : {html_p}")
+
+
+if __name__ == "__main__":
+    main()
