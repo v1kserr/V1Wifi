@@ -281,6 +281,26 @@ class V1WifiModulesTests(unittest.TestCase):
             self.assertFalse(launcher.exists())
             self.assertFalse(prefix.exists())
 
+    def test_installer_interactive_menu_statuses_and_steps(self) -> None:
+        install_script = core.PROJECT_ROOT / "install.sh"
+        with tempfile.TemporaryDirectory() as td:
+            prefix = Path(td) / "opt_v1wifi"
+            bin_dir = Path(td) / "bin"
+
+            proc = subprocess.run(
+                ["bash", str(install_script), "--menu", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
+                input="4\n5\n0\n",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            self.assertIn("Запустить ВСЁ сразу", proc.stdout)
+            self.assertIn("[НЕТ]", proc.stdout)
+            self.assertIn("[ЕСТЬ]", proc.stdout)
+            self.assertTrue((prefix / ".venv" / "bin" / "python").is_file())
+            self.assertTrue((bin_dir / "v1wifi").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
