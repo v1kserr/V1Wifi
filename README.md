@@ -156,8 +156,8 @@ sudo dnf install -y aircrack-ng wireless-tools iw reaver pixiewps macchanger pyt
 Скрипт `install.sh` автоматически определяет дистрибутив (**Arch, Manjaro, EndeavourOS, Kali, Debian, Ubuntu, Mint, Fedora, openSUSE, Void, Alpine, Gentoo, Solus**), ставит системные пакеты, создаёт изолированное Python-окружение `.venv` в `/opt/v1wifi/.venv` и добавляет глобальную команду `v1wifi` в `/usr/local/bin/v1wifi`:
 
 ```bash
-git clone https://github.com/v1kserr/V1Wifi-Spammer.git
-cd V1Wifi-Spammer
+git clone https://github.com/v1kserr/V1Wifi.git
+cd V1Wifi
 chmod +x install.sh
 sudo ./install.sh
 ```

@@ -6,5 +6,9 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = []
 
+[project.urls]
+Homepage = "https://github.com/v1kserr/V1Wifi"
+Repository = "https://github.com/v1kserr/V1Wifi"
+
 [project.scripts]
 v1wifi = "main:main"
