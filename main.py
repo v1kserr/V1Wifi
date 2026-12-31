@@ -18,6 +18,7 @@ from v1wifi.core import (
     set_monitor_mode,
     toggle_monitor_mode,
 )
+from v1wifi.updater import check_for_updates
 from v1wifi.ui import (
     BLUE,
     CYAN,
@@ -56,6 +57,7 @@ MENU_ITEMS: tuple[tuple[str, str, str, str], ...] = (
     ("8", "Аудит безопасности и отчёт HTML", "audit · JSON / MD / HTML + OUI", "v1wifi.audit"),
     ("9", "Watchlist: новые устр. / Evil Twin", "watchlist · Rogue AP монитор", "v1wifi.watchlist"),
     ("10", "Диагностика, инъекция и MAC", "diagnostics · rfkill / mac", "v1wifi.diagnostics"),
+    ("11", "Веб-интерфейс V1Wifi-UI", "web · управление в браузере", "v1wifi.web_report"),
 )
 
 
@@ -93,6 +95,16 @@ def _format_wps_line() -> str:
     return style("✗ установите reaver и pixiewps", RED)
 
 
+def _format_update_line() -> str:
+    """Возвращает строку статуса обновлений на GitHub (с кешированием и коротким таймаутом)."""
+    upd = check_for_updates(timeout_sec=1.5, force=False)
+    if upd.update_available:
+        return style(f"▲ {upd.message}", YELLOW)
+    if upd.checked_ok:
+        return style(f"● {upd.message}", GREEN)
+    return style(f"○ {upd.message}", GRAY)
+
+
 def _render_menu() -> None:
     """Отрисовывает баннер, панель состояния системы и главное меню."""
     clear_screen()
@@ -124,6 +136,7 @@ def _render_menu() -> None:
         f"{style('Адаптеры  :', GRAY)} {_format_adapters_line()}",
         f"{style('Авторежим :', GRAY)} {auto_status}",
         f"{style('WPS/Pixie :', GRAY)} {_format_wps_line()}",
+        f"{style('Обновления:', GRAY)} {_format_update_line()}",
     ]
     print_box("СОСТОЯНИЕ СИСТЕМЫ", status_rows, width=76, border_color=BLUE)
     print()
@@ -159,7 +172,8 @@ def _parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wps-auto", action="store_true", help="Запустить модуль проверки WPS / Pixie Dust")
     parser.add_argument("--channels", action="store_true", help="Запустить анализатор загруженности каналов")
     parser.add_argument("--audit", action="store_true", help="Запустить аудит безопасности с отчётом HTML/MD")
-    parser.add_argument("--web", action="store_true", help="Открыть локальный веб-портал отчётов и загрузок")
+    parser.add_argument("--web", "--ui", dest="web", action="store_true", help="Открыть веб-интерфейс V1Wifi-UI в браузере")
+    parser.add_argument("--update-check", action="store_true", help="Проверить наличие новой версии на GitHub")
     parser.add_argument("--band", choices=("bg", "a", "abg"), default=None, help="Диапазон для анализа/аудита")
     return parser.parse_args(argv)
 
@@ -210,6 +224,16 @@ def _handle_cli_args(args: argparse.Namespace) -> int | None:
         from v1wifi.web_report import serve_and_open_dashboard
 
         serve_and_open_dashboard(block=True)
+        restore_managed_interfaces(interactive=sys.stdin.isatty())
+        return 0
+
+    if args.update_check:
+        upd = check_for_updates(timeout_sec=3.0, force=True)
+        print(f"Текущая версия: v{upd.current_version}")
+        print(f"Последняя версия: v{upd.latest_version} ({upd.source})")
+        print(f"Статус: {upd.message}")
+        if upd.update_available:
+            print(f"Релиз: {upd.release_url}")
         return 0
 
     return None

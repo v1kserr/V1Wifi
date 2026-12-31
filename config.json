@@ -5,6 +5,7 @@
   "auto_restore_managed": true,
   "auto_kill_conflicts": false,
   "enable_notifications": true,
+  "check_updates_on_startup": true,
   "default_target_bssid": "",
   "default_client_mac": "",
   "default_channel": "",

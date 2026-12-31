@@ -31,6 +31,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "auto_restore_managed": True,
     "auto_kill_conflicts": False,
     "enable_notifications": True,
+    "check_updates_on_startup": True,
     "default_target_bssid": "",
     "default_client_mac": "",
     "default_channel": "",

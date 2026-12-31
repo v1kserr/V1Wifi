@@ -35,6 +35,7 @@
 8. **`v1wifi.audit`** — аудит безопасности Wi-Fi сетей (Open/WEP/WPA/WPA2/WPA3, PMF 802.11w, открытый WPS, вендор OUI) с экспортом отчёта в **JSON, Markdown и HTML**.
 9. **`v1wifi.watchlist`** — мониторинг эфира относительно базового снимка: обнаружение новых устройств/скрытых сетей и возможного Rogue AP / Evil Twin с desktop-уведомлениями.
 10. **`v1wifi.diagnostics`** — проверка прав `root`, возможностей `iw phy`, утилит, `rfkill`, тест инъекции, смена MAC, просмотр отчётов/логов и редактирование `config.json` из меню.
+11. **`v1wifi.web_report` (V1Wifi-UI)** — лёгкий веб-интерфейс в браузере (`v1wifi --web` / `--ui`) с управлением режимом `Monitor`, сканированием, анализом каналов, аудитом, проверкой обновлений и скачиванием отчётов/дампов.
 
 ---
 
@@ -87,6 +88,7 @@ V1Wifi/
 | `auto_restore_managed` | `true` | Автоматически предлагать возврат адаптера в `managed` при выходе |
 | `auto_kill_conflicts` | `false` | Автоматически выполнять `airmon-ng check kill` перед включением `monitor` |
 | `enable_notifications` | `true` | Отправлять desktop-уведомления через `notify-send` |
+| `check_updates_on_startup` | `true` | Проверять наличие новой версии на GitHub при запуске (терминал + V1Wifi-UI) |
 | `default_target_bssid` | `""` | BSSID целевой точки доступа при ручном вводе |
 | `default_client_mac` | `""` | MAC клиента по умолчанию для точечного `deauth` |
 | `default_channel` | `""` | Канал Wi-Fi по умолчанию (`1–14` или `32–177`) |
@@ -222,6 +224,7 @@ v1wifi --monitor toggle
 v1wifi --channels --band abg
 v1wifi --audit --band bg
 v1wifi --web
+v1wifi --update-check
 v1wifi --wps-auto
 
 # Или локальный запуск из папки репозитория
@@ -247,6 +250,17 @@ sudo ./bash.sh wps_scan wlan1mon 15
 sudo ./bash.sh pixie_check wlan1mon AA:BB:CC:DD:EE:FF 6 45 auto
 sudo ./bash.sh mac_spoof wlan1
 ```
+
+### Публикация релиза на GitHub
+
+В репозитории настроен workflow [`.github/workflows/release.yml`](.github/workflows/release.yml). Чтобы выпустить новый релиз (например, `v2.0.0`):
+
+```bash
+git tag -a v2.0.0 -m "V1Wifi v2.0.0"
+git push origin v2.0.0
+```
+
+После пуша тега GitHub Actions автоматически создаст Release с архивом `V1Wifi-v2.0.0.tar.gz`, а программа начнёт видеть новую версию через встроенную проверку обновлений.
 
 ---
 

@@ -155,6 +155,7 @@ def edit_settings_menu() -> None:
         ("auto_restore_managed", "bool", "Автовозврат managed и NetworkManager при выходе"),
         ("auto_kill_conflicts", "bool", "Автоматически запускать airmon-ng check kill"),
         ("enable_notifications", "bool", "Desktop-уведомления (notify-send)"),
+        ("check_updates_on_startup", "bool", "Проверять обновления при запуске"),
         ("scan_band", "band", "Диапазон сканирования (bg / a / abg)"),
         ("quick_scan_seconds", "int", "Время быстрого скана сетей (сек, 3-60)"),
         ("pixie_timeout_seconds", "int", "Таймаут Pixie Dust на AP (сек, 10-180)"),

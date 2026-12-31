@@ -23,6 +23,7 @@ import v1wifi.core as core
 import v1wifi.handshake as handshake
 import v1wifi.oui as oui
 import v1wifi.ui as ui
+import v1wifi.updater as updater
 import v1wifi.watchlist as watchlist
 import v1wifi.web_report as web_report
 import v1wifi.wps as wps
@@ -344,6 +345,61 @@ class V1WifiModulesTests(unittest.TestCase):
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     opener.open(f"http://127.0.0.1:{port}/download/reports/..%2Fetc%2Fpasswd")
                 self.assertEqual(ctx.exception.code, 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+    def test_updater_semver_and_github_checks(self) -> None:
+        self.assertGreater(updater.parse_semver("v2.1.0"), updater.parse_semver("2.0.0"))
+        self.assertEqual(updater.parse_semver("v2.0.0"), (2, 0, 0))
+
+        with patch.object(updater, "_fetch_text", return_value=json.dumps({"tag_name": "v9.9.9", "html_url": "https://example.com/rel"})), \
+             patch.object(updater, "_write_cache"):
+            res = updater.check_for_updates(force=True)
+        self.assertTrue(res.checked_ok)
+        self.assertTrue(res.update_available)
+        self.assertEqual(res.latest_version, "9.9.9")
+
+        with patch.object(updater, "_fetch_text", side_effect=OSError("offline")):
+            off = updater.check_for_updates(force=True)
+        self.assertFalse(off.checked_ok)
+        self.assertFalse(off.update_available)
+
+    def test_web_ui_api_token_and_state_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            reports = Path(td) / "reports"
+            captures = Path(td) / "captures"
+            reports.mkdir()
+            captures.mkdir()
+            token = "test-secret-token"
+
+            handler = partial(
+                web_report._DashboardHandler,
+                reports_dir=reports,
+                captures_dir=captures,
+                api_token=token,
+            )
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                with patch("v1wifi.web_report.check_for_updates") as mock_upd:
+                    mock_upd.return_value = updater.UpdateStatus("2.0.0", "2.0.0", False, "release", "", True, "актуальная")
+                    state_raw = opener.open(f"http://127.0.0.1:{port}/api/state").read().decode("utf-8")
+                    state = json.loads(state_raw)
+                    self.assertEqual(state["version"], "2.0.0")
+
+                    # POST без токена должен вернуть 403
+                    bad_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/monitor",
+                        data=b'{"action":"toggle"}',
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        opener.open(bad_req)
+                    self.assertEqual(ctx.exception.code, 403)
             finally:
                 srv.shutdown()
                 srv.server_close()
