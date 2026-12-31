@@ -44,7 +44,8 @@
 V1Wifi/
 ├── main.py             # Точка входа, главное меню и CLI-флаги (--check, --monitor, --channels)
 ├── bash.sh             # Bash-обработчик команд airmon/airodump/aireplay/airbase/wash/reaver
-├── install.sh          # Автоустановщик системных пакетов (Arch / Debian / Ubuntu / Kali / Fedora)
+├── install.sh          # Автоустановщик (пакеты, .venv и глобальная команда v1wifi)
+├── pyproject.toml      # Метаданные пакета v1wifi
 ├── config.json         # Именованные параметры, таймауты и автовозврат managed
 ├── requirements.txt    # Описание Python-зависимостей (только стандартная библиотека)
 ├── README.md
@@ -150,14 +151,29 @@ sudo dnf install -y aircrack-ng wireless-tools iw reaver pixiewps macchanger pyt
 
 ---
 
-## 📥 Установка
+## 📥 Автоматическая установка (глобальная команда `v1wifi`)
+
+Скрипт `install.sh` автоматически определяет дистрибутив (**Arch, Manjaro, EndeavourOS, Kali, Debian, Ubuntu, Mint, Fedora, openSUSE, Void, Alpine, Gentoo, Solus**), ставит системные пакеты, создаёт изолированное Python-окружение `.venv` в `/opt/v1wifi/.venv` и добавляет глобальную команду `v1wifi` в `/usr/local/bin/v1wifi`:
 
 ```bash
-git clone https://github.com/v1kserr/V1Wifi.git
-cd V1Wifi
-chmod +x bash.sh main.py install.sh
-sudo ./install.sh              # автоустановка системных пакетов
-pip install -r requirements.txt  # опционально (проверка окружения)
+git clone https://github.com/v1kserr/V1Wifi-Spammer.git
+cd V1Wifi-Spammer
+chmod +x install.sh
+sudo ./install.sh
+```
+
+После этого программу можно запускать **из любого терминала и любой папки** одной командой:
+
+```bash
+v1wifi
+```
+
+Дополнительные режимы установщика:
+
+```bash
+sudo ./install.sh --local           # создать .venv в текущей папке репозитория
+sudo ./install.sh --no-system-deps  # без системных пакетов (только .venv и команда v1wifi)
+sudo ./install.sh --uninstall       # удалить команду v1wifi и /opt/v1wifi
 ```
 
 ---
@@ -187,18 +203,21 @@ pip install -r requirements.txt  # опционально (проверка ок
 ## 🚀 Запуск и использование
 
 ```bash
-# Интерактивное меню
-sudo python3 main.py
+# Интерактивное меню из любого терминала (после install.sh)
+v1wifi
 
 # Быстрые CLI-команды (без меню)
-python3 main.py --version
-python3 main.py --check
-sudo python3 main.py --monitor on --iface wlan1
-sudo python3 main.py --monitor off --iface wlan1mon
-sudo python3 main.py --monitor toggle
-sudo python3 main.py --channels --band abg
-sudo python3 main.py --audit --band bg
-sudo python3 main.py --wps-auto
+v1wifi --version
+v1wifi --check
+v1wifi --monitor on --iface wlan1
+v1wifi --monitor off --iface wlan1mon
+v1wifi --monitor toggle
+v1wifi --channels --band abg
+v1wifi --audit --band bg
+v1wifi --wps-auto
+
+# Или локальный запуск из папки репозитория
+sudo python3 main.py
 
 # Запуск автотестов
 python3 -m unittest discover -s tests -v

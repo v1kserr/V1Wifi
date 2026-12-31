@@ -145,7 +145,7 @@ def _render_menu() -> None:
 def _parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Разбирает аргументы командной строки для быстрого запуска без меню."""
     parser = argparse.ArgumentParser(
-        prog="main.py",
+        prog="v1wifi",
         description="V1Wifi — администрирование, диагностика и аудит беспроводных сетей 802.11.",
     )
     parser.add_argument("--version", action="store_true", help="Показать версию V1Wifi и выйти")

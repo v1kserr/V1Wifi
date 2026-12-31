@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -240,6 +241,45 @@ class V1WifiModulesTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             rc = main.main(["--version"])
         self.assertEqual(rc, 0)
+
+    def test_installer_creates_venv_and_global_command(self) -> None:
+        install_script = core.PROJECT_ROOT / "install.sh"
+        with tempfile.TemporaryDirectory() as td:
+            prefix = Path(td) / "opt_v1wifi"
+            bin_dir = Path(td) / "bin"
+
+            proc = subprocess.run(
+                ["bash", str(install_script), "--no-system-deps", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr + proc.stdout)
+            launcher = bin_dir / "v1wifi"
+            self.assertTrue(launcher.is_file())
+            self.assertTrue((prefix / ".venv" / "bin" / "python").is_file())
+
+            # Запуск из другой директории (/tmp), чтобы убедиться, что глобальная команда работает везде
+            ver = subprocess.run(
+                [str(launcher), "--version"],
+                cwd="/tmp",
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(ver.returncode, 0, msg=ver.stderr)
+            self.assertIn("V1Wifi v", ver.stdout)
+
+            # Проверка удаления через --uninstall
+            uninst = subprocess.run(
+                ["bash", str(install_script), "--uninstall", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(uninst.returncode, 0, msg=uninst.stderr)
+            self.assertFalse(launcher.exists())
+            self.assertFalse(prefix.exists())
 
 
 if __name__ == "__main__":
