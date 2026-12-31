@@ -213,7 +213,9 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   .panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }}
   h2 {{ margin: 0; font-size: 16px; color: #f8fafc; }}
   .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  select, button {{ font-family: inherit; font-size: 13px; border-radius: 8px; border: 1px solid #334155; padding: 7px 12px; background: var(--card-2); color: var(--text); cursor: pointer; }}
+  select, input, button {{ font-family: inherit; font-size: 13px; border-radius: 8px; border: 1px solid #334155; padding: 7px 12px; background: var(--card-2); color: var(--text); }}
+  select, button {{ cursor: pointer; }}
+  input {{ min-width: 240px; cursor: text; }}
   button.primary {{ background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }}
   button.success {{ background: #15803d; border-color: #16a34a; color: #fff; font-weight: 600; }}
   button.warn {{ background: #92400e; border-color: #d97706; color: #fff; }}
@@ -293,6 +295,17 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       <tbody id="nets-body"></tbody>
     </table>
     <div id="channels-box" style="margin-top:14px"></div>
+  </div>
+
+  <div class="panel">
+    <div class="panel-head"><h2>🔐 Очистка Handshake и проверка пароля по словарю</h2></div>
+    <div class="controls" style="margin-bottom:10px">
+      <select id="cap-select"></select>
+      <input id="wordlist-path" type="text" value="/usr/share/wordlists/rockyou.txt" placeholder="Путь к словарю паролей">
+      <button onclick="cleanCap()">Очистить (wpaclean)</button>
+      <button class="primary" onclick="runWordlist()">Проверить по словарю (aircrack-ng)</button>
+    </div>
+    <div id="wordlist-result" class="sub">Выберите захваченный .cap файл и укажите путь к словарю.</div>
   </div>
 
   <div class="panel">
@@ -389,6 +402,19 @@ function runAudit() {{
   }});
 }}
 function runWps(bssid, channel) {{ return apiPost('/api/wps', {{ bssid, channel }}); }}
+function cleanCap() {{
+  const file = document.getElementById('cap-select').value;
+  return apiPost('/api/clean', {{ file }}).then(() => {{
+    document.getElementById('wordlist-result').textContent = document.getElementById('status-msg').textContent;
+  }});
+}}
+function runWordlist() {{
+  const file = document.getElementById('cap-select').value;
+  const wordlist = document.getElementById('wordlist-path').value;
+  return apiPost('/api/wordlist', {{ file, wordlist }}).then(() => {{
+    document.getElementById('wordlist-result').textContent = document.getElementById('status-msg').textContent;
+  }});
+}}
 
 function renderAll() {{
   const s = CURRENT_STATE;
@@ -476,6 +502,14 @@ function renderAll() {{
 
   document.getElementById('reports-body').innerHTML = renderFiles(s.reports || [], 'reports');
   document.getElementById('captures-body').innerHTML = renderFiles(s.captures || [], 'captures');
+
+  const capSel = document.getElementById('cap-select');
+  const prevCap = capSel.value;
+  const caps = (s.captures || []).filter(c => c.name.endsWith('.cap') || c.name.endsWith('.pcapng'));
+  capSel.innerHTML = caps.length
+    ? caps.map(c => '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>').join('')
+    : '<option value="">Нет .cap файлов в captures/</option>';
+  if (prevCap && caps.some(c => c.name === prevCap)) capSel.value = prevCap;
 }}
 
 renderAll();
@@ -681,10 +715,36 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             res = run_pixie_check(iface, WpsTarget(bssid, channel, 0, "?", False, bssid), timeout_sec, tool)
             return f"WPS {bssid}: {res.status} — {res.details}"
 
+        if path == "/api/clean":
+            from v1wifi.handshake import clean_handshake_file
+
+            raw_file = str(data.get("file", "")).strip()
+            cap_path = _safe_resolve(self.captures_dir, raw_file)
+            if cap_path is None:
+                raise ValueError("Файл захвата не выбран или не найден в captures/")
+            _, _, msg = clean_handshake_file(cap_path)
+            return msg
+
+        if path == "/api/wordlist":
+            from v1wifi.handshake import audit_handshake_with_wordlist
+
+            raw_file = str(data.get("file", "")).strip()
+            raw_wl = str(data.get("wordlist", "")).strip()
+            cap_path = _safe_resolve(self.captures_dir, raw_file)
+            if cap_path is None:
+                raise ValueError("Файл захвата не выбран или не найден в captures/")
+            if not raw_wl:
+                raise ValueError("Укажите путь к словарю паролей")
+            wl_path = Path(raw_wl).expanduser()
+            if not wl_path.is_file():
+                raise ValueError(f"Словарь не найден: {wl_path}")
+            _, _, msg = audit_handshake_with_wordlist(cap_path, wl_path)
+            return msg
+
         raise ValueError("Неизвестный API endpoint")
 
 
-def serve_and_open_dashboard(block: bool = True) -> str:
+def serve_and_open_dashboard(block: bool = True, preferred_port: int = 8765) -> str:
     """Поднимает локальный веб-сервер V1Wifi-UI, открывает его в браузере и ждёт Enter."""
     cfg = load_config()
     reports_dir = ensure_dir(str(cfg.get("reports_dir", "reports")))
@@ -692,7 +752,10 @@ def serve_and_open_dashboard(block: bool = True) -> str:
     token = secrets.token_hex(16)
 
     handler = partial(_DashboardHandler, reports_dir=reports_dir, captures_dir=captures_dir, api_token=token)
-    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", preferred_port), handler)
+    except OSError:
+        server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
     port = server.server_address[1]
     url = f"http://127.0.0.1:{port}/"
 
@@ -700,13 +763,14 @@ def serve_and_open_dashboard(block: bool = True) -> str:
     thread.start()
 
     print(f"[+] V1Wifi-UI запущен в браузере: {url}")
+    print("[!] НЕ нажимайте Ctrl+C или Enter, пока работаете на сайте — иначе сервер остановится.")
     opened = open_url_in_browser(url)
     if not opened:
         print(f"[*] Откройте эту ссылку вручную в браузере: {url}")
 
     if block:
         try:
-            input("[*] Нажмите Enter, чтобы остановить веб-сервер V1Wifi-UI и вернуться...")
+            input("[*] Нажмите Enter, когда закончите работу в браузере, чтобы остановить сервер...")
         except (KeyboardInterrupt, EOFError):
             print()
         finally:

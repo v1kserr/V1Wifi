@@ -400,6 +400,20 @@ class V1WifiModulesTests(unittest.TestCase):
                     with self.assertRaises(urllib.error.HTTPError) as ctx:
                         opener.open(bad_req)
                     self.assertEqual(ctx.exception.code, 403)
+
+                    # POST /api/wordlist с валидным токеном
+                    (captures / "demo.cap").write_bytes(b"CAP")
+                    wl = Path(td) / "wl.txt"
+                    wl.write_text("12345678\n", encoding="utf-8")
+                    good_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/wordlist",
+                        data=json.dumps({"file": "demo.cap", "wordlist": str(wl)}).encode("utf-8"),
+                        headers={"Content-Type": "application/json", "X-V1Wifi-Token": token},
+                        method="POST",
+                    )
+                    with patch("v1wifi.handshake.audit_handshake_with_wordlist", return_value=(True, "12345678", "Найден пароль")):
+                        resp = json.loads(opener.open(good_req).read().decode("utf-8"))
+                        self.assertEqual(resp["message"], "Найден пароль")
             finally:
                 srv.shutdown()
                 srv.server_close()

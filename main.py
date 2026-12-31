@@ -52,7 +52,7 @@ MENU_ITEMS: tuple[tuple[str, str, str, str], ...] = (
     ("3", "Сканер эфира и захват трафика", "scanner · airodump-ng", "v1wifi.scanner"),
     ("4", "Вкл / Выкл режим мониторинга", "monitor · airmon-ng / iw", "v1wifi.monitor"),
     ("5", "Автопроверка WPS / Pixie Dust", "wps · wash + reaver/bully", "v1wifi.wps"),
-    ("6", "Захват, проверка и .hc22000", "handshake · cap / hcxpcapngtool", "v1wifi.handshake"),
+    ("6", "Handshake, очистка и брутфорс", "handshake · deauth + словарь", "v1wifi.handshake"),
     ("7", "Анализатор загруженности каналов", "channels · 2.4 / 5 ГГц", "v1wifi.channels"),
     ("8", "Аудит безопасности и отчёт HTML", "audit · JSON / MD / HTML + OUI", "v1wifi.audit"),
     ("9", "Watchlist: новые устр. / Evil Twin", "watchlist · Rogue AP монитор", "v1wifi.watchlist"),
