@@ -7,9 +7,13 @@ import json
 import logging
 import os
 import re
+import select
 import shutil
+import signal
 import subprocess
+import sys
 import tempfile
+import time
 from dataclasses import dataclass, field
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
@@ -882,12 +886,99 @@ def parse_probe_requests(csv_path: Path) -> list[WifiClient]:
     return sorted(probes, key=lambda c: c.power, reverse=True)
 
 
+def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
+    """Надёжно завершает процесс и всю его группу (SIGINT -> SIGTERM -> SIGKILL)."""
+    if proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGINT)
+        proc.wait(timeout=1.5)
+        return
+    except (ProcessLookupError, subprocess.TimeoutExpired, OSError):
+        pass
+
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+            proc.wait(timeout=1.0)
+            return
+        except (ProcessLookupError, subprocess.TimeoutExpired, OSError):
+            pass
+
+    if proc.poll() is None:
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait(timeout=1.0)
+        except (ProcessLookupError, subprocess.TimeoutExpired, OSError):
+            pass
+
+
+def run_interruptible_scan(
+    cmd: list[str],
+    duration_sec: int,
+    label: str,
+    capture_stdout: bool = False,
+) -> tuple[int, str, str]:
+    """Запускает сканирование в отдельной группе процессов с таймером и кнопкой завершения (Enter)."""
+    proc = subprocess.Popen(
+        cmd,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
+        stderr=subprocess.PIPE if capture_stdout else subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+    )
+
+    start_ts = time.monotonic()
+    is_tty = sys.stdin.isatty() and sys.stdout.isatty()
+    stopped_early = False
+
+    try:
+        while proc.poll() is None:
+            elapsed = int(time.monotonic() - start_ts)
+            if duration_sec > 0 and elapsed >= duration_sec:
+                break
+
+            if is_tty:
+                hint = " [Enter — завершить скан]"
+                timer_txt = f"{elapsed}/{duration_sec}с" if duration_sec > 0 else f"{elapsed}с"
+                print(f"\r[*] {label}: {timer_txt}{hint}   ", end="", flush=True)
+
+            if sys.stdin.isatty():
+                ready, _, _ = select.select([sys.stdin], [], [], 0.25)
+                if ready:
+                    sys.stdin.readline()
+                    stopped_early = True
+                    break
+            else:
+                time.sleep(0.25)
+    except KeyboardInterrupt:
+        stopped_early = True
+    finally:
+        _terminate_process_group(proc)
+        if is_tty:
+            print()
+
+    if stopped_early:
+        print("[*] Скан завершён досрочно, обрабатываем собранные данные...")
+
+    stdout_data = ""
+    stderr_data = ""
+    if capture_stdout:
+        try:
+            stdout_data, stderr_data = proc.communicate(timeout=2)
+        except (subprocess.TimeoutExpired, ValueError, OSError):
+            pass
+
+    return (proc.returncode or 0), stdout_data, stderr_data
+
+
 def scan_wifi_networks(
     iface: str,
     duration_sec: int | None = None,
     band: str | None = None,
 ) -> list[WifiNetwork]:
-    """Выполняет быстрое сканирование Wi-Fi сетей и возвращает отсортированный список."""
+    """Выполняет быстрое сканирование Wi-Fi сетей с кнопкой завершения (Enter) и без зависаний."""
     cfg = load_config()
     scan_time = duration_sec if duration_sec is not None else int(cfg.get("quick_scan_seconds", 10))
     scan_band = (band or str(cfg.get("scan_band", "bg"))).lower()
@@ -896,7 +987,13 @@ def scan_wifi_networks(
 
     with tempfile.TemporaryDirectory(prefix="v1wifi_scan_") as tmp_dir:
         prefix = Path(tmp_dir) / "scan"
-        run_bash("net_scan", iface, str(scan_time), scan_band, str(prefix), quiet=True)
+        cmd = build_bash_command("net_scan", iface, str(scan_time), scan_band, str(prefix))
+        run_interruptible_scan(
+            cmd,
+            duration_sec=scan_time,
+            label=f"Сканирование Wi-Fi на {iface} ({scan_band})",
+            capture_stdout=False,
+        )
         csv_file = Path(f"{prefix}-01.csv")
         return parse_airodump_csv(csv_file)
 

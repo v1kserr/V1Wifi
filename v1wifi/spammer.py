@@ -1,14 +1,15 @@
-"""Модуль генерации тестовых точек доступа (beacon-фреймов) с опциональным выбором SSID из скана."""
+"""Модуль генерации тестовых точек доступа (beacon-фреймов) с чистой остановкой по Enter/Ctrl+C."""
 
 from __future__ import annotations
 
 from v1wifi.core import (
+    build_bash_command,
     choose_target_network,
     ensure_monitor_interface,
     load_config,
     parse_int_in_range,
     prompt_with_default,
-    run_bash,
+    run_interruptible_scan,
 )
 from v1wifi.ui import CYAN, GRAY, MAGENTA, print_box, print_gradient_banner, style
 
@@ -23,7 +24,7 @@ BANNER = r'''
 
 
 def main() -> None:
-    """Автоматически включает monitor, предлагает выбор базового SSID из скана или свой префикс."""
+    """Автоматически включает monitor, предлагает выбор базового SSID и запускает спамер."""
     print_gradient_banner(BANNER, "Генератор тестовых точек доступа (Beacon Spammer)")
     config = load_config()
     max_count = int(config.get("spammer_max_count", 50))
@@ -65,7 +66,10 @@ def main() -> None:
             break
         print(f"[!] Укажите целое число от 1 до {max_count}.")
 
-    run_bash("spammer", str(count), ssid_prefix, iface)
+    cmd = build_bash_command("spammer", str(count), ssid_prefix, iface)
+    print(f"\n[*] Запуск {count} тестовых точек доступа '{ssid_prefix}-*' на {iface}...")
+    run_interruptible_scan(cmd, duration_sec=0, label="Рассылка beacon-фреймов", capture_stdout=False)
+    print("[+] Генерация остановлена. Примечание: клиенты могут кэшировать старые SSID ещё ~30-60 сек.")
 
 
 if __name__ == "__main__":

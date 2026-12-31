@@ -45,6 +45,8 @@ V1Wifi/
 ├── main.py             # Точка входа, главное меню и CLI-флаги (--check, --monitor, --channels)
 ├── bash.sh             # Bash-обработчик команд airmon/airodump/aireplay/airbase/wash/reaver
 ├── install.sh          # Автоустановщик (пакеты, .venv и глобальная команда v1wifi)
+├── update.sh           # Отдельный скрипт обновления V1Wifi из Git
+├── uninstall.sh        # Отдельный скрипт удаления V1Wifi и команды v1wifi
 ├── pyproject.toml      # Метаданные пакета v1wifi
 ├── config.json         # Именованные параметры, таймауты и автовозврат managed
 ├── requirements.txt    # Описание Python-зависимостей (только стандартная библиотека)
@@ -63,11 +65,12 @@ V1Wifi/
     ├── deauth.py       # Проверка устойчивости (Deauth)
     ├── spammer.py      # Генератор тестовых точек доступа
     ├── wps.py          # Автопроверка WPS и Pixie Dust
-    ├── handshake.py    # Захват, проверка Handshake / PMKID и конвертация в .hc22000
+    ├── handshake.py    # Захват, очистка (wpaclean), проверка по словарю и .hc22000
     ├── channels.py     # Анализатор загруженности Wi-Fi каналов
     ├── audit.py        # Аудит безопасности сетей и экспорт отчёта (JSON / MD / HTML)
+    ├── web_report.py   # Локальный веб-портал в браузере для просмотра и скачивания
     ├── watchlist.py    # Мониторинг новых устройств и Rogue AP / Evil Twin
-    └── diagnostics.py  # Диагностика системы, зависимостей и смена MAC
+    └── diagnostics.py  # Диагностика, настройки config.json, отчёты и веб-портал
 ```
 
 ---
@@ -176,7 +179,8 @@ v1wifi
 sudo ./install.sh --yes             # полная автоустановка без интерактивного меню
 sudo ./install.sh --local           # создать .venv в текущей папке репозитория
 sudo ./install.sh --no-system-deps  # без системных пакетов (только .venv и команда v1wifi)
-sudo ./install.sh --uninstall       # удалить команду v1wifi и /opt/v1wifi
+sudo ./update.sh                    # обновить V1Wifi из GitHub
+sudo ./uninstall.sh                 # удалить команду v1wifi и /opt/v1wifi
 ```
 
 ---
@@ -217,6 +221,7 @@ v1wifi --monitor off --iface wlan1mon
 v1wifi --monitor toggle
 v1wifi --channels --band abg
 v1wifi --audit --band bg
+v1wifi --web
 v1wifi --wps-auto
 
 # Или локальный запуск из папки репозитория

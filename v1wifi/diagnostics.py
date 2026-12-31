@@ -24,6 +24,7 @@ from v1wifi.core import (
     save_config,
 )
 from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, WHITE, YELLOW, print_box, style
+from v1wifi.web_report import serve_and_open_dashboard
 
 
 def print_system_status() -> None:
@@ -222,7 +223,8 @@ def main() -> None:
             f"{style('[2]', MAGENTA)}  Проверить поддержку инъекции пакетов (aireplay-ng --test)",
             f"{style('[3]', MAGENTA)}  Сменить MAC-адрес адаптера (mac_spoof)",
             f"{style('[4]', MAGENTA)}  Просмотр истории отчётов и логов (reports/)",
-            f"{style('[5]', MAGENTA)}  Настройки программы (config.json)",
+            f"{style('[5]', MAGENTA)}  Открыть веб-портал отчётов и загрузок в браузере",
+            f"{style('[6]', MAGENTA)}  Настройки программы (config.json)",
             "---",
             f"{style('[0]', GRAY)}  Назад",
         ]
@@ -238,6 +240,8 @@ def main() -> None:
         elif choice == "4":
             view_reports_and_logs()
         elif choice == "5":
+            serve_and_open_dashboard(block=True)
+        elif choice == "6":
             edit_settings_menu()
         elif choice == "0":
             return

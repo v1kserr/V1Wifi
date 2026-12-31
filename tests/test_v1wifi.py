@@ -6,8 +6,13 @@ import io
 import json
 import subprocess
 import tempfile
+import threading
 import unittest
+import urllib.error
+import urllib.request
 from contextlib import redirect_stdout
+from functools import partial
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
@@ -19,6 +24,7 @@ import v1wifi.handshake as handshake
 import v1wifi.oui as oui
 import v1wifi.ui as ui
 import v1wifi.watchlist as watchlist
+import v1wifi.web_report as web_report
 import v1wifi.wps as wps
 
 
@@ -270,9 +276,10 @@ class V1WifiModulesTests(unittest.TestCase):
             self.assertEqual(ver.returncode, 0, msg=ver.stderr)
             self.assertIn("V1Wifi v", ver.stdout)
 
-            # Проверка удаления через --uninstall
+            # Проверка удаления через отдельный скрипт uninstall.sh
+            uninst_script = core.PROJECT_ROOT / "uninstall.sh"
             uninst = subprocess.run(
-                ["bash", str(install_script), "--uninstall", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
+                ["bash", str(uninst_script), "-y", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -280,6 +287,66 @@ class V1WifiModulesTests(unittest.TestCase):
             self.assertEqual(uninst.returncode, 0, msg=uninst.stderr)
             self.assertFalse(launcher.exists())
             self.assertFalse(prefix.exists())
+
+    def test_interruptible_scan_terminates_cleanly(self) -> None:
+        _, out, _ = core.run_interruptible_scan(
+            ["bash", "-c", "echo ready; sleep 10"],
+            duration_sec=1,
+            label="TestScan",
+            capture_stdout=True,
+        )
+        self.assertIn("ready", out)
+
+    def test_handshake_clean_and_wordlist_audit(self) -> None:
+        self.assertFalse(handshake.clean_handshake_file(Path("/no/such/file.cap"))[0])
+        with tempfile.TemporaryDirectory() as td:
+            cap = Path(td) / "test.cap"
+            wl = Path(td) / "words.txt"
+            cap.write_bytes(b"dummy")
+            wl.write_text("password123\n", encoding="utf-8")
+
+            def fake_aircrack(cmd, **_kwargs):
+                if cmd and cmd[0] == "aircrack-ng":
+                    key_idx = cmd.index("-l") + 1
+                    Path(cmd[key_idx]).write_text("password123\n", encoding="utf-8")
+                return subprocess.CompletedProcess(cmd, 0)
+
+            with patch("shutil.which", return_value="/usr/bin/aircrack-ng"), \
+                 patch.object(handshake, "send_desktop_notification", return_value=False), \
+                 patch("subprocess.run", side_effect=fake_aircrack):
+                ok, key, _ = handshake.audit_handshake_with_wordlist(cap, wl)
+            self.assertTrue(ok)
+            self.assertEqual(key, "password123")
+
+    def test_web_report_dashboard_and_download(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            reports = Path(td) / "reports"
+            captures = Path(td) / "captures"
+            reports.mkdir()
+            captures.mkdir()
+            (reports / "audit_test.md").write_text("# Report", encoding="utf-8")
+            (captures / "hs_test.cap").write_bytes(b"CAPDATA")
+
+            handler = partial(web_report._DashboardHandler, reports_dir=reports, captures_dir=captures)
+            srv = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            port = srv.server_address[1]
+            t = threading.Thread(target=srv.serve_forever, daemon=True)
+            t.start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            try:
+                page = opener.open(f"http://127.0.0.1:{port}/").read().decode("utf-8")
+                self.assertIn("audit_test.md", page)
+                self.assertIn("hs_test.cap", page)
+
+                dl = opener.open(f"http://127.0.0.1:{port}/download/captures/hs_test.cap").read()
+                self.assertEqual(dl, b"CAPDATA")
+
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    opener.open(f"http://127.0.0.1:{port}/download/reports/..%2Fetc%2Fpasswd")
+                self.assertEqual(ctx.exception.code, 404)
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
     def test_installer_interactive_menu_statuses_and_steps(self) -> None:
         install_script = core.PROJECT_ROOT / "install.sh"

@@ -262,6 +262,8 @@ deploy_project_files() {
     cp -a "$SCRIPT_DIR/main.py" "$SCRIPT_DIR/bash.sh" "$SCRIPT_DIR/requirements.txt" "$SCRIPT_DIR/README.md" "$INSTALL_DIR/"
     [ -f "$SCRIPT_DIR/pyproject.toml" ] && cp -a "$SCRIPT_DIR/pyproject.toml" "$INSTALL_DIR/"
     [ -f "$SCRIPT_DIR/install.sh" ] && cp -a "$SCRIPT_DIR/install.sh" "$INSTALL_DIR/"
+    [ -f "$SCRIPT_DIR/update.sh" ] && cp -a "$SCRIPT_DIR/update.sh" "$INSTALL_DIR/"
+    [ -f "$SCRIPT_DIR/uninstall.sh" ] && cp -a "$SCRIPT_DIR/uninstall.sh" "$INSTALL_DIR/"
 
     # Сохраняем существующий config.json пользователя при обновлении
     if [ ! -f "$INSTALL_DIR/config.json" ] && [ -f "$SCRIPT_DIR/config.json" ]; then
@@ -341,6 +343,8 @@ EOF
 
     chmod +x "$launcher" "$INSTALL_DIR/bash.sh" "$INSTALL_DIR/main.py"
     [ -f "$INSTALL_DIR/install.sh" ] && chmod +x "$INSTALL_DIR/install.sh"
+    [ -f "$INSTALL_DIR/update.sh" ] && chmod +x "$INSTALL_DIR/update.sh"
+    [ -f "$INSTALL_DIR/uninstall.sh" ] && chmod +x "$INSTALL_DIR/uninstall.sh"
     echo "${C_GREEN}[+] Установлена глобальная команда: $launcher${C_RESET}"
 }
 

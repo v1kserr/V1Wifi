@@ -19,10 +19,12 @@ from v1wifi.core import (
     load_config,
     parse_int_in_range,
     prompt_with_default,
+    run_interruptible_scan,
+    scan_wifi_networks,
     send_desktop_notification,
 )
 from v1wifi.oui import lookup_vendor
-from v1wifi.ui import CYAN, GRAY, MAGENTA, YELLOW, print_box, print_gradient_banner, style
+from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, YELLOW, print_box, print_gradient_banner, style
 
 BANNER = r'''
 ██╗░░░██╗░░███╗░░░██╗░░░░░░░██╗██╗███████╗██╗░░░░░░██╗░░░░░░░██╗██████╗░░██████╗
@@ -154,16 +156,15 @@ def analyze_pixie_output(output: str) -> tuple[str, str, str, str]:
 
 
 def scan_wps_targets(iface: str, duration: int, band: str = "") -> list[WpsTarget]:
-    """Запускает поиск WPS-точек доступа через `bash.sh wps_scan`."""
+    """Запускает поиск WPS-точек доступа через `bash.sh wps_scan` с досрочным выходом по Enter."""
     cmd = build_bash_command("wps_scan", iface, str(duration), band)
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-        if proc.stderr:
-            print(proc.stderr.strip())
-        return parse_wash_output(proc.stdout)
-    except KeyboardInterrupt:
-        print("\n[!] Сканирование WPS прервано пользователем.")
-        return []
+    _, stdout_data, _ = run_interruptible_scan(
+        cmd,
+        duration_sec=duration,
+        label=f"Поиск WPS-сетей (wash) на {iface}",
+        capture_stdout=True,
+    )
+    return parse_wash_output(stdout_data)
 
 
 def run_pixie_check(iface: str, target: WpsTarget, timeout_sec: int, tool: str) -> PixieAuditResult:
@@ -180,19 +181,14 @@ def run_pixie_check(iface: str, target: WpsTarget, timeout_sec: int, tool: str) 
     print(f"\n[*] Проверка {target.essid} ({target.bssid}, CH {target.channel})...")
     cmd = build_bash_command("pixie_check", iface, target.bssid, target.channel, str(timeout_sec), tool)
 
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    except KeyboardInterrupt:
-        print("\n[!] Проверка текущей цели прервана пользователем.")
-        return PixieAuditResult(
-            bssid=target.bssid,
-            essid=target.essid,
-            channel=target.channel,
-            status="INTERRUPTED",
-            details="Прервано пользователем.",
-        )
+    _, out_text, err_text = run_interruptible_scan(
+        cmd,
+        duration_sec=timeout_sec,
+        label=f"Pixie Dust ({target.bssid})",
+        capture_stdout=True,
+    )
 
-    combined = f"{proc.stdout}\n{proc.stderr}"
+    combined = f"{out_text}\n{err_text}"
     status, pin, psk, details = analyze_pixie_output(combined)
     print(f"    -> Статус: {status} | {details}")
     if status == "VULNERABLE":
@@ -285,7 +281,19 @@ def main() -> None:
     band = prompt_with_default("Диапазон WPS-сканирования (пусто=все, 2=2.4ГГц, 5=5ГГц)", "")
     targets = scan_wps_targets(iface, scan_sec, band)
     if not targets:
-        print("[!] Сети с активным WPS не обнаружены.")
+        print(style("[!] Сети с включённым WPS не обнаружены. Проверяем общий эфир для отчёта...", YELLOW))
+        scan_band = "bg" if band in {"", "2", "2g"} else ("a" if band in {"5", "5g"} else "abg")
+        regular_nets = scan_wifi_networks(iface, duration_sec=min(scan_sec, 8), band=scan_band)
+        if not regular_nets:
+            print("[!] В эфире сети не обнаружены.")
+            return
+        print("\nСтатус WPS по обнаруженным сетям:")
+        print(f"{'#':<3} {'BSSID':<18} {'CH':<4} {'PWR':<5} {'Вендор':<16} {'Статус WPS / Pixie Dust':<32} {'ESSID'}")
+        print("-" * 100)
+        for idx, net in enumerate(regular_nets, start=1):
+            vendor = lookup_vendor(net.bssid, max_len=15)
+            status_txt = style("WPS выключен (НЕ уязвима)", GREEN)
+            print(f"{idx:<3} {net.bssid:<18} {net.channel:<4} {net.power:<5} {vendor:<16} {status_txt:<41} {net.essid}")
         return
 
     _print_targets_table(targets)

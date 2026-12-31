@@ -20,6 +20,7 @@ from v1wifi.core import (
 )
 from v1wifi.oui import lookup_vendor
 from v1wifi.ui import CYAN, GREEN, RED, WHITE, YELLOW, print_gradient_banner, style
+from v1wifi.web_report import serve_and_open_dashboard
 from v1wifi.wps import WpsTarget, scan_wps_targets
 
 BANNER = r'''
@@ -273,6 +274,10 @@ def main(band_override: str | None = None) -> None:
     print(f"  ● JSON     : {json_p}")
     print(f"  ● Markdown : {md_p}")
     print(f"  ● HTML     : {html_p}")
+
+    open_web = input("\nОткрыть сайт с отчётами и скачиванием в браузере? (Y/n): ").strip().lower()
+    if open_web not in {"n", "no", "н", "нет"}:
+        serve_and_open_dashboard(block=True)
 
 
 if __name__ == "__main__":

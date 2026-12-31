@@ -159,6 +159,7 @@ def _parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wps-auto", action="store_true", help="Запустить модуль проверки WPS / Pixie Dust")
     parser.add_argument("--channels", action="store_true", help="Запустить анализатор загруженности каналов")
     parser.add_argument("--audit", action="store_true", help="Запустить аудит безопасности с отчётом HTML/MD")
+    parser.add_argument("--web", action="store_true", help="Открыть локальный веб-портал отчётов и загрузок")
     parser.add_argument("--band", choices=("bg", "a", "abg"), default=None, help="Диапазон для анализа/аудита")
     return parser.parse_args(argv)
 
@@ -203,6 +204,12 @@ def _handle_cli_args(args: argparse.Namespace) -> int | None:
 
         audit_main(band_override=args.band)
         restore_managed_interfaces(interactive=sys.stdin.isatty())
+        return 0
+
+    if args.web:
+        from v1wifi.web_report import serve_and_open_dashboard
+
+        serve_and_open_dashboard(block=True)
         return 0
 
     return None
