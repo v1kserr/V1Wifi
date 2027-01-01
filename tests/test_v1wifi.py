@@ -385,6 +385,9 @@ class V1WifiModulesTests(unittest.TestCase):
         self.assertFalse(off.checked_ok)
         self.assertFalse(off.update_available)
 
+        with self.assertRaises(ValueError):
+            updater._fetch_text("http://example.com/insecure", 1.0)
+
     def test_web_ui_api_token_and_state_endpoint(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             reports = Path(td) / "reports"
@@ -407,7 +410,10 @@ class V1WifiModulesTests(unittest.TestCase):
             try:
                 with patch("v1wifi.web_report.check_for_updates") as mock_upd:
                     mock_upd.return_value = updater.UpdateStatus(main.__version__, main.__version__, False, "release", "", True, "актуальная")
-                    state_raw = opener.open(f"http://127.0.0.1:{port}/api/state").read().decode("utf-8")
+                    resp_obj = opener.open(f"http://127.0.0.1:{port}/api/state")
+                    self.assertEqual(resp_obj.headers.get("X-Content-Type-Options"), "nosniff")
+                    self.assertEqual(resp_obj.headers.get("Cache-Control"), "no-store")
+                    state_raw = resp_obj.read().decode("utf-8")
                     state = json.loads(state_raw)
                     self.assertEqual(state["version"], main.__version__)
 
@@ -450,6 +456,17 @@ class V1WifiModulesTests(unittest.TestCase):
                             set_resp = json.loads(opener.open(set_req).read().decode("utf-8"))
                             self.assertIn("slate_blue", set_resp["message"])
                             mock_save.assert_called_once()
+
+                    # Неизвестный endpoint возвращает 400 JSON вместо 500
+                    unknown_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/unknown_endpoint",
+                        data=b"{}",
+                        headers={"Content-Type": "application/json", "X-V1Wifi-Token": token},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx_unknown:
+                        opener.open(unknown_req)
+                    self.assertEqual(ctx_unknown.exception.code, 400)
             finally:
                 srv.shutdown()
                 srv.server_close()
@@ -531,6 +548,15 @@ class V1WifiModulesTests(unittest.TestCase):
         neigh_hosts = lan_scan.parse_ip_neigh_output(neigh_sample)
         self.assertEqual(len(neigh_hosts), 2)
         self.assertEqual(neigh_hosts[0].state, "REACHABLE")
+
+        avahi_sample = "\n".join([
+            "+;wlan0;IPv4;MyMacBook;_airplay._tcp;local",
+            "=;wlan0;IPv4;MyMacBook;_airplay._tcp;local;MyMacBook.local;192.168.1.44;7000;",
+        ])
+        avahi_hosts = lan_scan.parse_avahi_output(avahi_sample)
+        self.assertEqual(len(avahi_hosts), 1)
+        self.assertEqual(avahi_hosts[0].hostname, "MyMacBook.local")
+        self.assertEqual(avahi_hosts[0].ip, "192.168.1.44")
 
         import v1wifi.scanner as scanner_mod
 

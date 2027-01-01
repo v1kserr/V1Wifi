@@ -525,6 +525,7 @@ def _pick_preferred_interface(
                 return iface
 
     def score(iface: WirelessInterface) -> tuple[int, int, str]:
+        """Ранжирует адаптер по приоритету: целевой режим -> USB-интерфейс -> имя."""
         mode_score = 0
         if prefer_monitor is True and iface.mode == "monitor":
             mode_score = 2
@@ -838,6 +839,7 @@ def parse_airodump_csv(csv_path: Path) -> list[WifiNetwork]:
                 beacons = int(row[9].strip())
             except ValueError:
                 beacons = 0
+            # В CSV airodump-ng ESSID может содержать запятые; берём срез до поля Key (последний столбец).
             raw_essid = ",".join(row[13:-1]) if len(row) >= 15 else row[13]
             essid = raw_essid.strip() or pick("<скрытая сеть>", "<hidden>")
 
@@ -937,6 +939,7 @@ def _terminate_process_group(proc: subprocess.Popen[str]) -> None:
     """Надёжно завершает процесс и всю его группу (SIGINT -> SIGTERM -> SIGKILL)."""
     if proc.poll() is not None:
         return
+    # Используем os.killpg(), чтобы вместе с bash-обёрткой гарантированно завершились дочерние airodump-ng/airbase-ng.
     try:
         os.killpg(proc.pid, signal.SIGINT)
         proc.wait(timeout=1.5)

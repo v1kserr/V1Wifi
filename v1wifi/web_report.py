@@ -1163,33 +1163,54 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         api_token: str = "",
         **kwargs: Any,
     ) -> None:
+        """Сохраняет рабочие директории и токен сессии перед инициализацией BaseHTTPRequestHandler."""
         self.reports_dir = reports_dir
         self.captures_dir = captures_dir
         self.api_token = api_token
         super().__init__(*args, **kwargs)
 
     def log_message(self, format: str, *args: Any) -> None:
+        """Подавляет стандартный access-лог HTTPServer в терминал CLI."""
         return
 
+    def _send_security_headers(self, no_store: bool = False) -> None:
+        """Добавляет базовые заголовки защиты от MIME-sniffing и clickjacking."""
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.send_header("Referrer-Policy", "no-referrer")
+        if no_store:
+            self.send_header("Cache-Control", "no-store")
+
     def _send_bytes(self, body: bytes, content_type: str, download_name: str | None = None) -> None:
+        """Отправляет бинарный или HTML/текстовый ответ с безопасными заголовками."""
         self.send_response(HTTPStatus.OK)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
+        self._send_security_headers(no_store=False)
         if download_name:
-            self.send_header("Content-Disposition", f'attachment; filename="{download_name}"')
+            # Убираем кавычки и переводы строк из имени файла для защиты от header injection.
+            safe_name = download_name.replace('"', "").replace("\r", "").replace("\n", "")
+            self.send_header("Content-Disposition", f'attachment; filename="{safe_name}"')
         self.end_headers()
         self.wfile.write(body)
 
     def _send_json(self, payload: dict[str, Any], status: HTTPStatus = HTTPStatus.OK) -> None:
+        """Сериализует ответ в JSON с запретом кеширования динамического состояния."""
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self._send_security_headers(no_store=True)
         self.end_headers()
         self.wfile.write(body)
 
     def _read_json_body(self) -> dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or "0")
+        """Безопасно читает и декодирует JSON-тело запроса с ограничением размера (64 КБ)."""
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError:
+            return {}
         if length <= 0 or length > 65536:
             return {}
         raw = self.rfile.read(length)
@@ -1200,6 +1221,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             return {}
 
     def do_GET(self) -> None:
+        """Обслуживает главную страницу, JSON-эндпоинты состояния и скачивание отчётов."""
         parsed = urlparse(self.path)
         path = parsed.path
 
@@ -1236,27 +1258,29 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 self._send_bytes(data, "application/octet-stream", download_name=file_path.name)
                 return
 
-            ext = file_path.suffix.lower()
-            if ext == ".html":
-                self._send_bytes(data, "text/html; charset=utf-8")
-            elif ext == ".json":
-                self._send_bytes(data, "application/json; charset=utf-8")
-            else:
-                self._send_bytes(data, "text/plain; charset=utf-8")
+            content_types = {
+                ".html": "text/html; charset=utf-8",
+                ".json": "application/json; charset=utf-8",
+            }
+            self._send_bytes(data, content_types.get(file_path.suffix.lower(), "text/plain; charset=utf-8"))
             return
 
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        """Авторизует POST-запрос по X-V1Wifi-Token и сериализует доступ к адаптеру."""
         cfg = load_config()
         lang = normalize_language(str(cfg.get("language", "ru")))
-        if self.api_token and self.headers.get("X-V1Wifi-Token", "") != self.api_token:
+        supplied_token = self.headers.get("X-V1Wifi-Token", "")
+        # Constant-time сравнение защищает токен локальной сессии от side-channel атак.
+        if self.api_token and not secrets.compare_digest(supplied_token, self.api_token):
             self._send_json({"error": pick("Неверный токен сессии", "Invalid session token", lang=lang)}, HTTPStatus.FORBIDDEN)
             return
 
         path = urlparse(self.path).path
         data = self._read_json_body()
 
+        # Не допускаем одновременный запуск двух операций с Wi-Fi адаптером.
         if not _ACTION_LOCK.acquire(blocking=False):
             self._send_json({"error": pick("Другая операция уже выполняется", "Another operation is already running", lang=lang)}, HTTPStatus.CONFLICT)
             return
@@ -1270,139 +1294,171 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         finally:
             _ACTION_LOCK.release()
 
-    def _dispatch_post(self, path: str, data: dict[str, Any], cfg: dict[str, Any]) -> str:
+    def _resolve_capture_from_body(self, data: dict[str, Any], lang: str) -> Path:
+        """Проверяет и возвращает путь к файлу захвата внутри captures/ или бросает ValueError."""
+        raw_file = str(data.get("file", "")).strip()
+        cap_path = _safe_resolve(self.captures_dir, raw_file)
+        if cap_path is None:
+            raise ValueError(
+                pick(
+                    "Файл захвата не выбран или не найден в captures/",
+                    "Capture file not selected or not found in captures/",
+                    lang=lang,
+                )
+            )
+        return cap_path
+
+    def _handle_monitor_post(self, data: dict[str, Any], cfg: dict[str, Any], lang: str) -> str:
+        """Обрабатывает переключение monitor/managed и check kill."""
+        action = str(data.get("action", "toggle"))
+        iface = str(data.get("iface", "")).strip()
+        if iface and not is_valid_iface_name(iface):
+            raise ValueError(pick("Некорректное имя интерфейса", "Invalid interface name", lang=lang))
+        if action == "kill":
+            run_bash("monitor", "3", quiet=True)
+            return pick("Мешающие сетевые процессы остановлены.", "Conflicting network processes stopped.", lang=lang)
+        if action == "on":
+            res = set_monitor_mode(enable=True, iface_name=iface or None, config=cfg)
+            return pick(f"Режим monitor включён: {res}", f"Monitor mode enabled: {res}", lang=lang)
+        if action == "off":
+            res = set_monitor_mode(enable=False, iface_name=iface or None, config=cfg)
+            return pick(f"Режим managed включён: {res}", f"Managed mode enabled: {res}", lang=lang)
+        res = toggle_monitor_mode(iface_name=iface or None, config=cfg)
+        return pick(f"Режим переключён: {res}", f"Mode toggled: {res}", lang=lang)
+
+    def _handle_scan_flow_post(self, path: str, data: dict[str, Any], cfg: dict[str, Any], lang: str) -> str:
+        """Выполняет скан эфира и обновляет результаты сканера, каналов или аудита."""
         global _LAST_SCAN_CACHE, _LAST_CHANNELS_CACHE
+        band = str(data.get("band", cfg.get("scan_band", "bg"))).lower()
+        if band not in {"bg", "a", "abg"}:
+            band = "bg"
+        try:
+            raw_dur = int(data.get("duration", cfg.get("quick_scan_seconds", 10)))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(pick("Некорректная длительность скана", "Invalid scan duration", lang=lang)) from exc
+        duration = max(3, min(30, raw_dur))
+
+        iface = ensure_monitor_interface(cfg)
+        if not iface:
+            raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
+
+        nets = scan_wifi_networks(iface, duration_sec=duration, band=band)
+        _LAST_SCAN_CACHE = [
+            {
+                "essid": n.essid,
+                "bssid": n.bssid,
+                "channel": n.channel,
+                "power": n.power,
+                "encryption": f"{n.privacy} {n.cipher}".strip() or "OPEN",
+                "clients_count": len(n.clients),
+                "vendor": lookup_vendor(n.bssid, max_len=18),
+            }
+            for n in nets
+        ]
+
+        if path == "/api/scan":
+            return pick(f"Найдено сетей: {len(nets)} (диапазон {band})", f"Networks found: {len(nets)} (band {band})", lang=lang)
+
+        if path == "/api/channels":
+            from v1wifi.channels import analyze_channel_load, recommend_channels
+
+            stats = analyze_channel_load(nets)
+            best_24, best_5 = recommend_channels(stats)
+            _LAST_CHANNELS_CACHE = {
+                "stats": [asdict(s) for s in stats],
+                "best_24": best_24,
+                "best_5": best_5,
+            }
+            return pick(f"Проанализировано каналов: {len(stats)}", f"Channels analyzed: {len(stats)}", lang=lang)
+
+        from v1wifi.audit import build_audit_entries, export_audit_reports
+
+        entries = build_audit_entries(nets)
+        export_audit_reports(entries, str(cfg.get("reports_dir", "reports")))
+        return pick(
+            f"Аудит завершён ({len(entries)} сетей), отчёты JSON/MD/HTML обновлены.",
+            f"Audit finished ({len(entries)} networks), JSON/MD/HTML reports updated.",
+            lang=lang,
+        )
+
+    def _handle_wps_post(self, data: dict[str, Any], cfg: dict[str, Any], lang: str) -> str:
+        """Запускает проверку Pixie Dust для указанного BSSID и канала."""
+        from v1wifi.wps import WpsTarget, run_pixie_check
+
+        bssid = str(data.get("bssid", "")).strip().upper()
+        channel = str(data.get("channel", "")).strip()
+        if not is_valid_mac(bssid) or not is_valid_channel(channel):
+            raise ValueError(pick("Некорректные BSSID или канал для проверки WPS", "Invalid BSSID or channel for WPS check", lang=lang))
+        iface = ensure_monitor_interface(cfg)
+        if not iface:
+            raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
+        timeout_sec = int(cfg.get("pixie_timeout_seconds", 45))
+        tool = str(cfg.get("pixie_tool", "auto"))
+        res = run_pixie_check(iface, WpsTarget(bssid, channel, 0, "?", False, bssid), timeout_sec, tool)
+        return f"WPS {bssid}: {res.status} — {res.details}"
+
+    def _handle_clean_post(self, data: dict[str, Any], lang: str) -> str:
+        """Очищает выбранный .cap-файл через wpaclean."""
+        from v1wifi.handshake import clean_handshake_file
+
+        cap_path = self._resolve_capture_from_body(data, lang)
+        _, _, msg = clean_handshake_file(cap_path)
+        return msg
+
+    def _handle_wordlist_post(self, data: dict[str, Any], lang: str) -> str:
+        """Проверяет пароль для выбранного .cap-файла по словарю пользователя."""
+        from v1wifi.handshake import audit_handshake_with_wordlist
+
+        cap_path = self._resolve_capture_from_body(data, lang)
+        raw_wl = str(data.get("wordlist", "")).strip()
+        if not raw_wl:
+            raise ValueError(pick("Укажите путь к словарю паролей", "Specify path to password wordlist", lang=lang))
+        wl_path = Path(raw_wl).expanduser()
+        if not wl_path.is_file():
+            raise ValueError(pick(f"Словарь не найден: {wl_path}", f"Wordlist not found: {wl_path}", lang=lang))
+        _, _, msg = audit_handshake_with_wordlist(cap_path, wl_path)
+        return msg
+
+    def _handle_settings_post(self, data: dict[str, Any], cfg: dict[str, Any], lang: str) -> str:
+        """Обновляет тему UI и язык интерфейса в config.json."""
+        updated_keys: list[str] = []
+        active_lang = lang
+        if "ui_theme" in data:
+            t_key = normalize_theme(str(data.get("ui_theme", "")))
+            cfg["ui_theme"] = t_key
+            updated_keys.append(f"ui_theme={t_key}")
+        if "language" in data:
+            req_lang = str(data.get("language", "")).strip().lower()
+            if req_lang not in SUPPORTED_LANGUAGES:
+                raise ValueError(pick("Поддерживаются только языки ru или en", "Only 'ru' or 'en' languages supported", lang=active_lang))
+            cfg["language"] = req_lang
+            active_lang = req_lang
+            updated_keys.append(f"language={req_lang}")
+        if not updated_keys:
+            raise ValueError(pick("Нет параметров для сохранения", "No parameters to save", lang=active_lang))
+        save_config(cfg)
+        return pick(
+            f"Настройки сохранены: {', '.join(updated_keys)}",
+            f"Settings saved: {', '.join(updated_keys)}",
+            lang=active_lang,
+        )
+
+    def _dispatch_post(self, path: str, data: dict[str, Any], cfg: dict[str, Any]) -> str:
+        """Маршрутизирует POST-эндпоинты в профильные обработчики."""
         lang = normalize_language(str(cfg.get("language", "ru")))
-
-        if path == "/api/monitor":
-            action = str(data.get("action", "toggle"))
-            iface = str(data.get("iface", "")).strip()
-            if iface and not is_valid_iface_name(iface):
-                raise ValueError(pick("Некорректное имя интерфейса", "Invalid interface name", lang=lang))
-            if action == "kill":
-                run_bash("monitor", "3", quiet=True)
-                return pick("Мешающие сетевые процессы остановлены.", "Conflicting network processes stopped.", lang=lang)
-            if action == "on":
-                res = set_monitor_mode(enable=True, iface_name=iface or None, config=cfg)
-                return pick(f"Режим monitor включён: {res}", f"Monitor mode enabled: {res}", lang=lang)
-            if action == "off":
-                res = set_monitor_mode(enable=False, iface_name=iface or None, config=cfg)
-                return pick(f"Режим managed включён: {res}", f"Managed mode enabled: {res}", lang=lang)
-            res = toggle_monitor_mode(iface_name=iface or None, config=cfg)
-            return pick(f"Режим переключён: {res}", f"Mode toggled: {res}", lang=lang)
-
         if path in {"/api/scan", "/api/channels", "/api/audit"}:
-            band = str(data.get("band", cfg.get("scan_band", "bg"))).lower()
-            if band not in {"bg", "a", "abg"}:
-                band = "bg"
-            duration = max(3, min(30, int(data.get("duration", cfg.get("quick_scan_seconds", 10)))))
-            iface = ensure_monitor_interface(cfg)
-            if not iface:
-                raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
-
-            nets = scan_wifi_networks(iface, duration_sec=duration, band=band)
-            _LAST_SCAN_CACHE = [
-                {
-                    "essid": n.essid,
-                    "bssid": n.bssid,
-                    "channel": n.channel,
-                    "power": n.power,
-                    "encryption": f"{n.privacy} {n.cipher}".strip() or "OPEN",
-                    "clients_count": len(n.clients),
-                    "vendor": lookup_vendor(n.bssid, max_len=18),
-                }
-                for n in nets
-            ]
-
-            if path == "/api/scan":
-                return pick(f"Найдено сетей: {len(nets)} (диапазон {band})", f"Networks found: {len(nets)} (band {band})", lang=lang)
-
-            if path == "/api/channels":
-                from v1wifi.channels import analyze_channel_load, recommend_channels
-
-                stats = analyze_channel_load(nets)
-                best_24, best_5 = recommend_channels(stats)
-                _LAST_CHANNELS_CACHE = {
-                    "stats": [asdict(s) for s in stats],
-                    "best_24": best_24,
-                    "best_5": best_5,
-                }
-                return pick(f"Проанализировано каналов: {len(stats)}", f"Channels analyzed: {len(stats)}", lang=lang)
-
-            from v1wifi.audit import build_audit_entries, export_audit_reports
-
-            entries = build_audit_entries(nets)
-            export_audit_reports(entries, str(cfg.get("reports_dir", "reports")))
-            return pick(
-                f"Аудит завершён ({len(entries)} сетей), отчёты JSON/MD/HTML обновлены.",
-                f"Audit finished ({len(entries)} networks), JSON/MD/HTML reports updated.",
-                lang=lang,
-            )
-
-        if path == "/api/wps":
-            from v1wifi.wps import WpsTarget, run_pixie_check
-
-            bssid = str(data.get("bssid", "")).strip().upper()
-            channel = str(data.get("channel", "")).strip()
-            if not is_valid_mac(bssid) or not is_valid_channel(channel):
-                raise ValueError(pick("Некорректные BSSID или канал для проверки WPS", "Invalid BSSID or channel for WPS check", lang=lang))
-            iface = ensure_monitor_interface(cfg)
-            if not iface:
-                raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
-            timeout_sec = int(cfg.get("pixie_timeout_seconds", 45))
-            tool = str(cfg.get("pixie_tool", "auto"))
-            res = run_pixie_check(iface, WpsTarget(bssid, channel, 0, "?", False, bssid), timeout_sec, tool)
-            return f"WPS {bssid}: {res.status} — {res.details}"
-
-        if path == "/api/clean":
-            from v1wifi.handshake import clean_handshake_file
-
-            raw_file = str(data.get("file", "")).strip()
-            cap_path = _safe_resolve(self.captures_dir, raw_file)
-            if cap_path is None:
-                raise ValueError(pick("Файл захвата не выбран или не найден в captures/", "Capture file not selected or not found in captures/", lang=lang))
-            _, _, msg = clean_handshake_file(cap_path)
-            return msg
-
-        if path == "/api/wordlist":
-            from v1wifi.handshake import audit_handshake_with_wordlist
-
-            raw_file = str(data.get("file", "")).strip()
-            raw_wl = str(data.get("wordlist", "")).strip()
-            cap_path = _safe_resolve(self.captures_dir, raw_file)
-            if cap_path is None:
-                raise ValueError(pick("Файл захвата не выбран или не найден в captures/", "Capture file not selected or not found in captures/", lang=lang))
-            if not raw_wl:
-                raise ValueError(pick("Укажите путь к словарю паролей", "Specify path to password wordlist", lang=lang))
-            wl_path = Path(raw_wl).expanduser()
-            if not wl_path.is_file():
-                raise ValueError(pick(f"Словарь не найден: {wl_path}", f"Wordlist not found: {wl_path}", lang=lang))
-            _, _, msg = audit_handshake_with_wordlist(cap_path, wl_path)
-            return msg
-
-        if path == "/api/settings":
-            updated_keys: list[str] = []
-            if "ui_theme" in data:
-                t_key = normalize_theme(str(data.get("ui_theme", "")))
-                cfg["ui_theme"] = t_key
-                updated_keys.append(f"ui_theme={t_key}")
-            if "language" in data:
-                req_lang = str(data.get("language", "")).strip().lower()
-                if req_lang not in SUPPORTED_LANGUAGES:
-                    raise ValueError(pick("Поддерживаются только языки ru или en", "Only 'ru' or 'en' languages supported", lang=lang))
-                cfg["language"] = req_lang
-                lang = req_lang
-                updated_keys.append(f"language={req_lang}")
-            if not updated_keys:
-                raise ValueError(pick("Нет параметров для сохранения", "No parameters to save", lang=lang))
-            save_config(cfg)
-            return pick(
-                f"Настройки сохранены: {', '.join(updated_keys)}",
-                f"Settings saved: {', '.join(updated_keys)}",
-                lang=lang,
-            )
-
-        raise ValueError(pick("Неизвестный API endpoint", "Unknown API endpoint", lang=lang))
+            return self._handle_scan_flow_post(path, data, cfg, lang)
+        routes = {
+            "/api/monitor": lambda: self._handle_monitor_post(data, cfg, lang),
+            "/api/wps": lambda: self._handle_wps_post(data, cfg, lang),
+            "/api/clean": lambda: self._handle_clean_post(data, lang),
+            "/api/wordlist": lambda: self._handle_wordlist_post(data, lang),
+            "/api/settings": lambda: self._handle_settings_post(data, cfg, lang),
+        }
+        handler_fn = routes.get(path)
+        if handler_fn is None:
+            raise ValueError(pick("Неизвестный API endpoint", "Unknown API endpoint", lang=lang))
+        return handler_fn()
 
 
 def serve_and_open_dashboard(block: bool = True, preferred_port: int = 8765) -> str:

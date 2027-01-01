@@ -44,6 +44,7 @@ def parse_semver(ver: str) -> tuple[int, ...]:
 
 
 def _cache_file_path() -> Path:
+    """Возвращает путь к JSON-файлу локального кеша проверки обновлений."""
     cfg = load_config()
     reports_dir = Path(str(cfg.get("reports_dir", "reports")))
     if not reports_dir.is_absolute():
@@ -52,11 +53,13 @@ def _cache_file_path() -> Path:
 
 
 def _read_cache() -> UpdateStatus | None:
+    """Читает кешированный статус обновлений, если не истёк TTL и совпадает версия."""
     cache_path = _cache_file_path()
     if not cache_path.is_file():
         return None
     try:
         raw = json.loads(cache_path.read_text(encoding="utf-8"))
+        # Инвалидируем кеш при истечении TTL или после обновления текущей версии пакета.
         if time.time() - float(raw.get("cached_at", 0)) > CACHE_TTL_SECONDS:
             return None
         if raw.get("current_version") != __version__:
@@ -75,6 +78,7 @@ def _read_cache() -> UpdateStatus | None:
 
 
 def _write_cache(status: UpdateStatus) -> None:
+    """Сохраняет результат проверки обновлений в локальный JSON-кеш."""
     cache_path = _cache_file_path()
     try:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
@@ -82,15 +86,19 @@ def _write_cache(status: UpdateStatus) -> None:
         payload["cached_at"] = time.time()
         cache_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     except OSError:
+        # Ошибка записи кеша не должна ломать основной запуск программы.
         pass
 
 
 def _fetch_text(url: str, timeout_sec: float) -> str:
+    """Загружает текстовый ресурс по HTTPS (с защитой от не-HTTPS схем)."""
+    if not url.startswith("https://"):
+        raise ValueError(f"Unsupported URL scheme (https required): {url}")
     req = urllib.request.Request(
         url,
         headers={"User-Agent": f"V1Wifi/{__version__}", "Accept": "application/vnd.github+json"},
     )
-    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+    with urllib.request.urlopen(req, timeout=timeout_sec) as resp:  # nosec B310 - проверено на https://
         return resp.read().decode("utf-8", errors="ignore")
 
 
