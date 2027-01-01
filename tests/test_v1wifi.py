@@ -336,6 +336,8 @@ class V1WifiModulesTests(unittest.TestCase):
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
                 page = opener.open(f"http://127.0.0.1:{port}/").read().decode("utf-8")
+                self.assertIn("WINTER CONCRETE", page)
+                self.assertIn("Ctrl+K", page)
                 self.assertIn("audit_test.md", page)
                 self.assertIn("hs_test.cap", page)
 

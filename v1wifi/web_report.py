@@ -1,4 +1,4 @@
-"""Локальный веб-интерфейс V1Wifi-UI: управление адаптерами, скан, аудит, обновления и загрузки."""
+"""Локальный веб-интерфейс V1Wifi-UI в стиле Winter Concrete: адаптеры, скан, аудит, обновления и загрузки."""
 
 from __future__ import annotations
 
@@ -38,7 +38,6 @@ from v1wifi.core import (
 from v1wifi.oui import lookup_vendor
 from v1wifi.updater import check_for_updates
 
-# Защита от одновременного запуска нескольких сканов из разных запросов браузера
 _ACTION_LOCK = threading.Lock()
 _LAST_SCAN_CACHE: list[dict[str, Any]] = []
 _LAST_CHANNELS_CACHE: dict[str, Any] = {}
@@ -117,8 +116,20 @@ def _load_latest_audit_json(reports_dir: Path) -> dict[str, Any] | None:
         return None
 
 
+def _read_recent_log_lines(reports_dir: Path, limit: int = 6) -> list[str]:
+    """Читает последние строки журнала v1wifi.log для ленты событий."""
+    log_path = reports_dir / "v1wifi.log"
+    if not log_path.is_file():
+        return []
+    try:
+        lines = [line.strip() for line in log_path.read_text(encoding="utf-8", errors="ignore").splitlines() if line.strip()]
+        return list(reversed(lines[-limit:]))
+    except OSError:
+        return []
+
+
 def _collect_state_payload(reports_dir: Path, captures_dir: Path, force_update: bool = False) -> dict[str, Any]:
-    """Собирает текущее состояние адаптеров, обновлений, отчётов и последнего аудита."""
+    """Собирает текущее состояние адаптеров, обновлений, журнала, отчётов и последнего аудита."""
     interfaces = [
         {
             "name": i.name,
@@ -169,184 +180,476 @@ def _collect_state_payload(reports_dir: Path, captures_dir: Path, force_update: 
         "networks": _LAST_SCAN_CACHE,
         "channels": _LAST_CHANNELS_CACHE,
         "latest_audit": latest_audit or {"generated_at": "нет данных", "entries": []},
+        "logs": _read_recent_log_lines(reports_dir),
         "reports": report_files,
         "captures": capture_files,
     }
 
 
 def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str = "") -> str:
-    """Формирует интерактивный веб-интерфейс V1Wifi-UI (HTML + CSS + JS без внешних библиотек)."""
+    """Формирует интерактивный веб-интерфейс V1Wifi-UI в эстетике Winter Concrete."""
     state = _collect_state_payload(reports_dir, captures_dir, force_update=False)
     initial_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
-
-    report_files = state["reports"]
-    capture_files = state["captures"]
-    audit_entries = state["latest_audit"].get("entries", [])
-    audit_time = str(state["latest_audit"].get("generated_at", "нет данных"))
+    ver = html.escape(__version__)
+    root_label = "ROOT" if state["is_root"] else "USER"
 
     return f"""<!DOCTYPE html>
 <html lang="ru">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>V1Wifi-UI v{html.escape(__version__)} — Веб-панель</title>
+<title>v1wifi // Winter Concrete v{ver}</title>
 <style>
   :root {{
-    --bg: #080d1a; --card: #111827; --card-2: #0f172a; --border: #1f2937;
-    --accent: #38bdf8; --accent-2: #818cf8; --text: #e5e7eb; --muted: #9ca3af;
-    --green: #22c55e; --yellow: #eab308; --red: #ef4444; --orange: #f97316;
+    --bg: #090a0d;
+    --surface: #111318;
+    --surface-2: #0c0d11;
+    --surface-hover: #171a21;
+    --border: #22252e;
+    --border-strong: #323744;
+    --text: #eceef2;
+    --text-dim: #8b919e;
+    --text-muted: #5d6370;
+    --ice: #e8ecf2;
+    --ice-hover: #ffffff;
+    --ok: #86efac;
+    --warn: #fcd34d;
+    --danger: #fca5a5;
   }}
   * {{ box-sizing: border-box; }}
-  body {{ margin: 0; padding: 24px; font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); }}
-  .container {{ max-width: 1260px; margin: 0 auto; }}
-  .topbar {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; margin-bottom: 20px; }}
-  h1 {{ margin: 0; color: var(--accent); font-size: 26px; letter-spacing: 0.4px; }}
-  .sub {{ color: var(--muted); font-size: 13px; margin-top: 4px; }}
-  .pill {{ display: inline-flex; align-items: center; gap: 8px; padding: 7px 12px; border-radius: 999px; font-size: 13px; border: 1px solid var(--border); background: var(--card); }}
-  .pill.ok {{ border-color: rgba(34,197,94,0.4); color: #86efac; }}
-  .pill.warn {{ border-color: rgba(234,179,8,0.5); color: #fde047; }}
-  .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 20px; }}
-  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; }}
-  .card span {{ color: var(--muted); font-size: 12px; display: block; }}
-  .card strong {{ font-size: 22px; color: #fff; margin-top: 4px; display: block; }}
-  .panel {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }}
-  .panel-head {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }}
-  h2 {{ margin: 0; font-size: 16px; color: #f8fafc; }}
+  html {{ scroll-behavior: smooth; }}
+  body {{
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at 50% 0%, #13161d 0%, var(--bg) 62%);
+    color: var(--text);
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+  }}
+  .mono {{ font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace; }}
+  a {{ color: inherit; text-decoration: none; }}
+
+  /* Top Navbar */
+  .navbar {{
+    position: sticky; top: 0; z-index: 40;
+    background: rgba(11, 12, 16, 0.88);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }}
+  .nav-inner {{
+    max-width: 1320px; margin: 0 auto; padding: 10px 20px;
+    display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap;
+  }}
+  .nav-left {{ display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }}
+  .brand {{ display: inline-flex; align-items: center; gap: 9px; font-weight: 700; font-size: 15px; letter-spacing: -0.2px; }}
+  .brand-mark {{
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 7px;
+    background: #171a22; border: 1px solid var(--border-strong);
+    font-size: 11px; color: var(--ice);
+  }}
+  .nav-links {{ display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }}
+  .nav-link {{
+    padding: 6px 10px; border-radius: 8px; color: var(--text-dim); font-size: 13px;
+    transition: background 0.15s, color 0.15s;
+  }}
+  .nav-link:hover {{ background: #161920; color: var(--text); }}
+  .nav-right {{ display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }}
+
+  /* Buttons & Pills */
+  .btn {{
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    padding: 7px 13px; border-radius: 8px; font-size: 13px; font-weight: 500;
+    border: 1px solid var(--border-strong); background: #151820; color: var(--text);
+    cursor: pointer; transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+  }}
+  .btn:hover:not(:disabled) {{ background: #1c202a; border-color: #464d5e; }}
+  .btn:disabled {{ opacity: 0.45; cursor: not-allowed; }}
+  .btn-ice {{
+    background: var(--ice); color: #090a0d; border-color: var(--ice); font-weight: 600;
+  }}
+  .btn-ice:hover:not(:disabled) {{ background: var(--ice-hover); border-color: var(--ice-hover); }}
+  .btn-sm {{ padding: 4px 10px; font-size: 12px; border-radius: 7px; }}
+
+  .pill {{
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 4px 10px; border-radius: 7px; font-size: 11px;
+    background: #14171e; border: 1px solid var(--border); color: var(--text-dim);
+  }}
+  .pill.ok {{ border-color: rgba(134, 239, 172, 0.25); color: var(--ok); }}
+  .pill.warn {{ border-color: rgba(252, 211, 77, 0.35); color: var(--warn); }}
+  .pill.danger {{ border-color: rgba(252, 165, 165, 0.35); color: var(--danger); }}
+
+  /* Main Container */
+  .wrap {{ max-width: 1320px; margin: 0 auto; padding: 22px 20px 44px; }}
+
+  .micro-head {{
+    display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--text-muted); margin-bottom: 14px;
+  }}
+
+  .card {{
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px;
+  }}
+  .subcard {{
+    background: var(--surface-2);
+    border: 1px solid #1c1f27;
+    border-radius: 10px;
+    padding: 13px 15px;
+    transition: border-color 0.15s;
+  }}
+  .subcard:hover {{ border-color: #2c313d; }}
+
+  /* Hero Row */
+  .hero-grid {{
+    display: grid; grid-template-columns: 1.7fr 1fr; gap: 16px; margin-bottom: 16px;
+  }}
+  @media (max-width: 960px) {{ .hero-grid {{ grid-template-columns: 1fr; }} }}
+  .hero-title {{
+    margin: 0 0 12px; font-size: 29px; line-height: 1.18; font-weight: 700; letter-spacing: -0.02em; color: #f8fafc;
+  }}
+  .hero-desc {{ margin: 0 0 18px; color: var(--text-dim); max-width: 68ch; font-size: 14px; }}
+  .telemetry-grid {{ display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }}
+  .metric-val {{ font-size: 23px; font-weight: 700; color: #f8fafc; margin-bottom: 2px; }}
+  .metric-lbl {{ font-size: 12px; color: var(--text-dim); }}
+
+  /* 3-Column Bento Row */
+  .bento-grid {{
+    display: grid; grid-template-columns: 1.15fr 1fr 0.9fr; gap: 16px; margin-bottom: 16px;
+  }}
+  @media (max-width: 1050px) {{ .bento-grid {{ grid-template-columns: 1fr; }} }}
+  .section-title {{ margin: 0 0 12px; font-size: 17px; font-weight: 600; color: #f1f5f9; }}
+  .stack {{ display: flex; flex-direction: column; gap: 9px; }}
+  .row-between {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
+
+  .tag-cloud {{ display: flex; flex-wrap: wrap; gap: 8px; }}
+  .tag-chip {{
+    padding: 5px 10px; border-radius: 7px; font-size: 12px;
+    background: var(--surface-2); border: 1px solid #232732; color: var(--text-dim);
+    cursor: pointer; transition: border-color 0.15s, color 0.15s;
+  }}
+  .tag-chip:hover, .tag-chip.active {{ border-color: var(--ice); color: var(--ice); }}
+
+  /* Controls & Inputs */
   .controls {{ display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }}
-  select, input, button {{ font-family: inherit; font-size: 13px; border-radius: 8px; border: 1px solid #334155; padding: 7px 12px; background: var(--card-2); color: var(--text); }}
-  select, button {{ cursor: pointer; }}
-  input {{ min-width: 240px; cursor: text; }}
-  button.primary {{ background: #0284c7; border-color: #0284c7; color: #fff; font-weight: 600; }}
-  button.success {{ background: #15803d; border-color: #16a34a; color: #fff; font-weight: 600; }}
-  button.warn {{ background: #92400e; border-color: #d97706; color: #fff; }}
-  button:disabled {{ opacity: 0.5; cursor: not-allowed; }}
-  button:hover:not(:disabled) {{ filter: brightness(1.1); }}
-  table {{ width: 100%; border-collapse: collapse; overflow: hidden; }}
-  th, td {{ padding: 9px 12px; border-bottom: 1px solid var(--border); text-align: left; font-size: 13px; }}
-  th {{ background: var(--card-2); color: var(--accent); font-weight: 600; }}
+  select, input[type="text"] {{
+    background: var(--surface-2); color: var(--text);
+    border: 1px solid var(--border-strong); border-radius: 8px;
+    padding: 7px 11px; font-size: 13px; font-family: inherit; outline: none;
+  }}
+  select:focus, input[type="text"]:focus {{ border-color: #64748b; }}
+  input[type="text"] {{ min-width: 240px; }}
+
+  /* Tables */
+  .table-wrap {{ overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; }}
+  th, td {{ padding: 10px 12px; border-bottom: 1px solid #1b1e26; text-align: left; font-size: 13px; }}
+  th {{ color: var(--text-muted); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }}
   tr:last-child td {{ border-bottom: none; }}
-  .badge {{ color: #080d1a; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 11px; display: inline-block; }}
-  .btn {{ display: inline-block; padding: 4px 9px; border-radius: 6px; text-decoration: none; font-size: 12px; font-weight: 600; }}
-  .btn-view {{ background: #1e293b; color: #38bdf8; border: 1px solid #334155; }}
-  .btn-dl {{ background: #0284c7; color: #fff; }}
-  .muted {{ color: var(--muted); text-align: center; padding: 14px; }}
-  .status-line {{ font-size: 13px; color: var(--accent); min-height: 20px; margin-bottom: 12px; }}
-  .bar {{ height: 10px; border-radius: 5px; background: linear-gradient(90deg, #22c55e, #38bdf8); display: inline-block; }}
-  code {{ color: #7dd3fc; }}
+  tr:hover td {{ background: rgba(255, 255, 255, 0.015); }}
+  .muted {{ color: var(--text-muted); text-align: center; padding: 18px; }}
+
+  .status-banner {{
+    margin-bottom: 14px; padding: 10px 14px; border-radius: 9px;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    color: var(--text-dim); font-size: 13px; display: none;
+  }}
+  .status-banner.show {{ display: flex; align-items: center; justify-content: space-between; gap: 10px; }}
+
+  .bar-track {{ width: 160px; height: 8px; border-radius: 99px; background: #1a1d24; overflow: hidden; display: inline-block; }}
+  .bar-fill {{ height: 100%; background: var(--ice); border-radius: 99px; }}
+
+  /* Ctrl+K Command Palette */
+  .modal-backdrop {{
+    position: fixed; inset: 0; z-index: 90; background: rgba(0,0,0,0.68);
+    backdrop-filter: blur(4px); display: none; align-items: flex-start; justify-content: center; padding-top: 12vh;
+  }}
+  .modal-backdrop.open {{ display: flex; }}
+  .modal {{
+    width: min(560px, 92vw); background: #12141a; border: 1px solid var(--border-strong);
+    border-radius: 12px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,0.65);
+  }}
+  .modal input {{
+    width: 100%; border: none; border-bottom: 1px solid var(--border); border-radius: 0;
+    padding: 14px 16px; font-size: 14px; background: #0e1015;
+  }}
+  .cmd-list {{ max-height: 320px; overflow-y: auto; padding: 8px; }}
+  .cmd-item {{
+    width: 100%; text-align: left; padding: 10px 12px; border-radius: 8px; border: none;
+    background: transparent; color: var(--text); cursor: pointer;
+    display: flex; justify-content: space-between; align-items: center; font-size: 13px;
+  }}
+  .cmd-item:hover {{ background: #1b1f29; }}
 </style>
 </head>
 <body>
-<div class="container">
-  <div class="topbar">
-    <div>
-      <h1>📡 V1Wifi-UI <span style="font-size:14px;color:var(--muted)">v{html.escape(__version__)}</span></h1>
-      <div class="sub">Локальная веб-панель управления, сканирования, аудита и загрузок · Аудит: <span id="audit-time">{html.escape(audit_time)}</span></div>
+
+<header class="navbar">
+  <div class="nav-inner">
+    <div class="nav-left">
+      <a href="#top" class="brand">
+        <span class="brand-mark mono">V1</span>
+        <span>v1wifi</span>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link" href="#scanner">Сканер</a>
+        <a class="nav-link" href="#handshake">Handshake</a>
+        <a class="nav-link" href="#audit">Аудит</a>
+        <a class="nav-link" href="#files">Отчёты и Дампы</a>
+      </nav>
     </div>
-    <div class="controls">
-      <div id="update-pill" class="pill">Проверка обновлений...</div>
-      <button onclick="checkUpdates(true)">Проверить обновления</button>
+    <div class="nav-right">
+      <button class="btn btn-sm mono" onclick="openPalette()">⌕ Ctrl+K</button>
+      <button class="btn btn-ice btn-sm" onclick="runScan()">+ Скан</button>
+      <span id="update-pill" class="pill mono">...</span>
+      <button class="btn btn-sm" onclick="checkUpdates(true)" title="Проверить обновления">↻</button>
+      <span class="pill mono">{root_label}</span>
     </div>
   </div>
+</header>
 
-  <div id="status-msg" class="status-line"></div>
-
-  <div class="cards">
-    <div class="card"><span>Wi-Fi адаптеры</span><strong id="card-ifaces">{len(state['interfaces'])}</strong></div>
-    <div class="card"><span>Сетей в последнем аудите</span><strong id="card-audit">{len(audit_entries)}</strong></div>
-    <div class="card"><span>Файлов отчётов (reports/)</span><strong id="card-reports">{len(report_files)}</strong></div>
-    <div class="card"><span>Захватов (captures/)</span><strong id="card-captures">{len(capture_files)}</strong></div>
+<main id="top" class="wrap">
+  <div id="status-banner" class="status-banner mono">
+    <span id="status-msg"></span>
+    <span id="status-hint" style="color:var(--text-muted)"></span>
   </div>
 
-  <div class="panel">
-    <div class="panel-head">
-      <h2>🛰️ Беспроводные адаптеры и режим мониторинга</h2>
+  <!-- HERO ROW -->
+  <section class="hero-grid">
+    <div class="card">
+      <div class="micro-head mono">
+        <span>802.11 AUDIT // WINTER CONCRETE</span>
+        <span>BUILD {ver}</span>
+      </div>
+      <h1 class="hero-title">Аудит Wi-Fi сетей, перехват Handshake и чистая диагностика без визуального шума.</h1>
+      <p class="hero-desc">
+        Локальная панель управления V1Wifi: автоматический перевод адаптера в режим мониторинга, скан эфира,
+        проверка WPS Pixie Dust, очистка handshake и экспорт отчётов.
+      </p>
       <div class="controls">
-        <button class="warn" onclick="runMonitor('kill', '')">Остановить мешающие процессы (check kill)</button>
-        <button onclick="refreshState()">Обновить статус</button>
+        <button class="btn btn-ice" onclick="runScan()">+ Сканировать эфир</button>
+        <button class="btn" onclick="runAudit()">&gt;_ Запустить аудит</button>
+        <button class="btn" onclick="runChannels()">Анализ каналов</button>
       </div>
     </div>
-    <table>
-      <thead><tr><th>Интерфейс</th><th>Тип</th><th>Режим</th><th>MAC</th><th>Драйвер</th><th>Управление</th></tr></thead>
-      <tbody id="ifaces-body"></tbody>
-    </table>
-  </div>
 
-  <div class="panel">
-    <div class="panel-head">
-      <h2>📶 Сканер сетей, каналы и проверка WPS</h2>
+    <div class="card">
+      <div class="micro-head mono">
+        <span>ТЕЛЕМЕТРИЯ</span>
+        <span id="sys-badge">SYS // OK</span>
+      </div>
+      <div class="telemetry-grid">
+        <div class="subcard">
+          <div class="metric-val mono" id="card-ifaces">0</div>
+          <div class="metric-lbl">Адаптеров</div>
+        </div>
+        <div class="subcard">
+          <div class="metric-val mono" id="card-nets">0</div>
+          <div class="metric-lbl">Сетей в эфире</div>
+        </div>
+        <div class="subcard">
+          <div class="metric-val mono" id="card-reports">0</div>
+          <div class="metric-lbl">Отчётов</div>
+        </div>
+        <div class="subcard">
+          <div class="metric-val mono" id="card-captures">0</div>
+          <div class="metric-lbl">Захватов</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 3-COLUMN BENTO ROW -->
+  <section class="bento-grid">
+    <div class="card">
+      <div class="micro-head mono">
+        <span>АДАПТЕРЫ И МОНИТОР</span>
+        <a href="#" onclick="runMonitor('kill', ''); return false;">CHECK KILL</a>
+      </div>
+      <h2 class="section-title">Беспроводные интерфейсы</h2>
+      <div id="ifaces-list" class="stack"></div>
+    </div>
+
+    <div class="card">
+      <div class="micro-head mono">
+        <span>ЖУРНАЛ СОБЫТИЙ</span>
+        <a href="#files">ЛОГИ</a>
+      </div>
+      <h2 class="section-title">Последние действия</h2>
+      <div id="logs-list" class="stack"></div>
+    </div>
+
+    <div class="card">
+      <div class="micro-head mono">
+        <span>ТЕГИ ЭФИРА</span>
+        <a href="#scanner" onclick="setFilter(''); return false;">СБРОС</a>
+      </div>
+      <h2 class="section-title">Протоколы и вендоры</h2>
+      <div id="tags-cloud" class="tag-cloud"></div>
+    </div>
+  </section>
+
+  <!-- SCANNER & CHANNELS -->
+  <section id="scanner" class="card" style="margin-bottom:16px">
+    <div class="micro-head mono">
+      <span>802.11 SCANNER</span>
+      <span>ENTERPRISE / HOME AUDIT</span>
+    </div>
+    <div class="row-between" style="margin-bottom:14px">
+      <h2 class="section-title" style="margin:0">Сканер сетей и проверка WPS Pixie Dust</h2>
       <div class="controls">
         <select id="scan-band">
           <option value="bg">2.4 ГГц (bg)</option>
           <option value="a">5 ГГц (a)</option>
-          <option value="abg">Оба диапазона (abg)</option>
+          <option value="abg">Все диапазоны (abg)</option>
         </select>
         <select id="scan-sec">
           <option value="6">6 сек</option>
           <option value="10" selected>10 сек</option>
           <option value="15">15 сек</option>
         </select>
-        <button class="primary" onclick="runScan()">Сканировать эфир</button>
-        <button onclick="runChannels()">Анализ каналов</button>
-        <button class="success" onclick="runAudit()">Запустить аудит безопасности</button>
+        <button class="btn btn-ice" onclick="runScan()">Сканировать</button>
+        <button class="btn" onclick="runChannels()">Каналы</button>
       </div>
     </div>
-    <table>
-      <thead><tr><th>#</th><th>ESSID</th><th>BSSID</th><th>CH</th><th>PWR</th><th>Шифрование</th><th>Клиенты</th><th>Вендор</th><th>WPS Pixie</th></tr></thead>
-      <tbody id="nets-body"></tbody>
-    </table>
-    <div id="channels-box" style="margin-top:14px"></div>
-  </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>#</th><th>ESSID</th><th>BSSID</th><th>CH</th><th>PWR</th><th>Шифрование</th><th>Клиенты</th><th>Вендор</th><th>WPS</th></tr></thead>
+        <tbody id="nets-body"></tbody>
+      </table>
+    </div>
+    <div id="channels-box" style="margin-top:16px"></div>
+  </section>
 
-  <div class="panel">
-    <div class="panel-head"><h2>🔐 Очистка Handshake и проверка пароля по словарю</h2></div>
+  <!-- HANDSHAKE CLEAN & WORDLIST AUDIT -->
+  <section id="handshake" class="card" style="margin-bottom:16px">
+    <div class="micro-head mono">
+      <span>HANDSHAKE // WORDLIST</span>
+      <span>WPACLEAN + AIRCRACK-NG</span>
+    </div>
+    <h2 class="section-title">Очистка Handshake и проверка пароля по словарю</h2>
     <div class="controls" style="margin-bottom:10px">
       <select id="cap-select"></select>
       <input id="wordlist-path" type="text" value="/usr/share/wordlists/rockyou.txt" placeholder="Путь к словарю паролей">
-      <button onclick="cleanCap()">Очистить (wpaclean)</button>
-      <button class="primary" onclick="runWordlist()">Проверить по словарю (aircrack-ng)</button>
+      <button class="btn" onclick="cleanCap()">Очистить (wpaclean)</button>
+      <button class="btn btn-ice" onclick="runWordlist()">Проверить по словарю</button>
     </div>
-    <div id="wordlist-result" class="sub">Выберите захваченный .cap файл и укажите путь к словарю.</div>
-  </div>
+    <div id="wordlist-result" class="mono" style="font-size:12px;color:var(--text-dim)">Выберите .cap из captures/ и укажите путь к словарю.</div>
+  </section>
 
-  <div class="panel">
-    <div class="panel-head"><h2>🛡️ Результаты последнего аудита безопасности</h2></div>
-    <table>
-      <thead><tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr></thead>
-      <tbody id="audit-body"></tbody>
-    </table>
-  </div>
+  <!-- SECURITY AUDIT -->
+  <section id="audit" class="card" style="margin-bottom:16px">
+    <div class="micro-head mono">
+      <span>SECURITY AUDIT</span>
+      <span id="audit-time">нет данных</span>
+    </div>
+    <div class="row-between" style="margin-bottom:14px">
+      <h2 class="section-title" style="margin:0">Результаты аудита безопасности</h2>
+      <button class="btn" onclick="runAudit()">Обновить аудит</button>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr></thead>
+        <tbody id="audit-body"></tbody>
+      </table>
+    </div>
+  </section>
 
-  <div class="panel">
-    <div class="panel-head"><h2>📄 Отчёты и логи (reports/)</h2></div>
-    <table>
-      <thead><tr><th>Файл</th><th>Размер</th><th>Изменён</th><th>Действия</th></tr></thead>
-      <tbody id="reports-body"></tbody>
-    </table>
-  </div>
+  <!-- REPORTS & CAPTURES -->
+  <section id="files" class="hero-grid" style="grid-template-columns:1fr 1fr">
+    <div class="card">
+      <div class="micro-head mono"><span>REPORTS/</span><span>JSON · MD · HTML · LOG</span></div>
+      <h2 class="section-title">Отчёты и логи</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Файл</th><th>Размер</th><th>Действия</th></tr></thead>
+          <tbody id="reports-body"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="card">
+      <div class="micro-head mono"><span>CAPTURES/</span><span>CAP · PCAPNG · HC22000</span></div>
+      <h2 class="section-title">Захваты трафика</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Файл</th><th>Размер</th><th>Действия</th></tr></thead>
+          <tbody id="captures-body"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
 
-  <div class="panel">
-    <div class="panel-head"><h2>📦 Захваты трафика и хеши (captures/)</h2></div>
-    <table>
-      <thead><tr><th>Файл</th><th>Размер</th><th>Изменён</th><th>Действия</th></tr></thead>
-      <tbody id="captures-body"></tbody>
-    </table>
+<!-- Ctrl+K Command Palette -->
+<div id="cmd-backdrop" class="modal-backdrop" onclick="if(event.target===this) closePalette()">
+  <div class="modal">
+    <input id="cmd-search" type="text" placeholder="Команда или фильтр... (Esc чтобы закрыть)" oninput="renderPalette()">
+    <div id="cmd-list" class="cmd-list"></div>
   </div>
 </div>
 
 <script>
 const API_TOKEN = {json.dumps(api_token)};
 let CURRENT_STATE = {initial_json};
+let ACTIVE_FILTER = '';
+
+const COMMANDS = [
+  {{ label: 'Сканировать Wi-Fi эфир', hint: 'Scan', fn: () => runScan() }},
+  {{ label: 'Запустить аудит безопасности (HTML/MD/JSON)', hint: 'Audit', fn: () => runAudit() }},
+  {{ label: 'Анализ загруженности каналов', hint: 'Channels', fn: () => runChannels() }},
+  {{ label: 'Остановить конфликтующие процессы (check kill)', hint: 'Monitor', fn: () => runMonitor('kill', '') }},
+  {{ label: 'Проверить обновления на GitHub', hint: 'Updates', fn: () => checkUpdates(true) }},
+  {{ label: 'Перейти к отчётам и загрузкам', hint: '#files', fn: () => location.hash = '#files' }},
+];
 
 function esc(val) {{
   return String(val ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
 }}
 
-function setStatus(msg) {{
+function setStatus(msg, hint = '') {{
+  const box = document.getElementById('status-banner');
   document.getElementById('status-msg').textContent = msg;
+  document.getElementById('status-hint').textContent = hint;
+  box.classList.toggle('show', Boolean(msg));
 }}
 
+function setFilter(tag) {{
+  ACTIVE_FILTER = (ACTIVE_FILTER === tag) ? '' : tag;
+  renderAll();
+}}
+
+function openPalette() {{
+  document.getElementById('cmd-backdrop').classList.add('open');
+  const inp = document.getElementById('cmd-search');
+  inp.value = '';
+  renderPalette();
+  inp.focus();
+}}
+function closePalette() {{ document.getElementById('cmd-backdrop').classList.remove('open'); }}
+function renderPalette() {{
+  const q = document.getElementById('cmd-search').value.trim().toLowerCase();
+  const list = document.getElementById('cmd-list');
+  const matched = COMMANDS.filter(c => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
+  list.innerHTML = matched.map((c, idx) =>
+    '<button class="cmd-item" onclick="execPalette(' + COMMANDS.indexOf(c) + ')"><span>' + esc(c.label) + '</span><span class="mono" style="color:var(--text-muted)">' + esc(c.hint) + '</span></button>'
+  ).join('') || '<div class="muted">Ничего не найдено</div>';
+}}
+function execPalette(idx) {{
+  closePalette();
+  COMMANDS[idx].fn();
+}}
+document.addEventListener('keydown', e => {{
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {{ e.preventDefault(); openPalette(); }}
+  else if (e.key === 'Escape') closePalette();
+}});
+
 async function apiPost(path, payload) {{
-  setStatus('Выполнение запроса...');
+  setStatus('Выполнение операции...', path);
   const buttons = document.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
   try {{
@@ -359,18 +662,13 @@ async function apiPost(path, payload) {{
     if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
     if (data.state) CURRENT_STATE = data.state;
     renderAll();
-    setStatus(data.message || 'Готово');
+    setStatus(data.message || 'Готово', new Date().toLocaleTimeString());
+    return data;
   }} catch (err) {{
     setStatus('Ошибка: ' + err.message);
   }} finally {{
     buttons.forEach(b => b.disabled = false);
   }}
-}}
-
-async function refreshState() {{
-  const res = await fetch('/api/state');
-  CURRENT_STATE = await res.json();
-  renderAll();
 }}
 
 async function checkUpdates(force) {{
@@ -404,15 +702,15 @@ function runAudit() {{
 function runWps(bssid, channel) {{ return apiPost('/api/wps', {{ bssid, channel }}); }}
 function cleanCap() {{
   const file = document.getElementById('cap-select').value;
-  return apiPost('/api/clean', {{ file }}).then(() => {{
-    document.getElementById('wordlist-result').textContent = document.getElementById('status-msg').textContent;
+  return apiPost('/api/clean', {{ file }}).then(d => {{
+    if (d && d.message) document.getElementById('wordlist-result').textContent = d.message;
   }});
 }}
 function runWordlist() {{
   const file = document.getElementById('cap-select').value;
   const wordlist = document.getElementById('wordlist-path').value;
-  return apiPost('/api/wordlist', {{ file, wordlist }}).then(() => {{
-    document.getElementById('wordlist-result').textContent = document.getElementById('status-msg').textContent;
+  return apiPost('/api/wordlist', {{ file, wordlist }}).then(d => {{
+    if (d && d.message) document.getElementById('wordlist-result').textContent = d.message;
   }});
 }}
 
@@ -421,84 +719,118 @@ function renderAll() {{
   const upd = s.update || {{}};
   const pill = document.getElementById('update-pill');
   if (upd.update_available) {{
-    pill.className = 'pill warn';
-    pill.innerHTML = '▲ Доступна <b>v' + esc(upd.latest_version) + '</b> · <a style="color:#fff" target="_blank" href="' + esc(upd.release_url) + '">GitHub</a>';
+    pill.className = 'pill mono warn';
+    pill.innerHTML = '▲ <a target="_blank" href="' + esc(upd.release_url) + '">v' + esc(upd.latest_version) + '</a>';
   }} else if (upd.checked_ok) {{
-    pill.className = 'pill ok';
-    pill.textContent = '● ' + upd.message;
+    pill.className = 'pill mono ok';
+    pill.textContent = '● v' + esc(s.version);
   }} else {{
-    pill.className = 'pill';
-    pill.textContent = '○ ' + (upd.message || 'оффлайн');
+    pill.className = 'pill mono';
+    pill.textContent = '○ v' + esc(s.version);
   }}
 
+  const nets = s.networks || [];
   document.getElementById('card-ifaces').textContent = (s.interfaces || []).length;
-  document.getElementById('card-audit').textContent = ((s.latest_audit || {{}}).entries || []).length;
+  document.getElementById('card-nets').textContent = nets.length;
   document.getElementById('card-reports').textContent = (s.reports || []).length;
   document.getElementById('card-captures').textContent = (s.captures || []).length;
   document.getElementById('audit-time').textContent = (s.latest_audit || {{}}).generated_at || 'нет данных';
 
-  const ifacesBody = document.getElementById('ifaces-body');
-  ifacesBody.innerHTML = (s.interfaces || []).length ? s.interfaces.map(i => {{
-    const badgeColor = i.mode === 'monitor' ? '#22c55e' : '#eab308';
-    return '<tr>' +
-      '<td><b>' + esc(i.name) + '</b></td>' +
-      '<td>' + (i.is_usb ? 'USB' : 'Встроенный') + '</td>' +
-      '<td><span class="badge" style="background:' + badgeColor + '">' + esc(i.mode) + '</span></td>' +
-      '<td><code>' + esc(i.mac || '-') + '</code></td>' +
-      '<td>' + esc(i.driver || '-') + '</td>' +
-      '<td>' +
-        '<button onclick="runMonitor(\\'on\\', \\'' + esc(i.name) + '\\')">Вкл Monitor</button> ' +
-        '<button onclick="runMonitor(\\'off\\', \\'' + esc(i.name) + '\\')">Выкл Monitor</button>' +
-      '</td></tr>';
-  }}).join('') : '<tr><td colspan="6" class="muted">Wi-Fi адаптеры не обнаружены.</td></tr>';
+  // Adapters bento list
+  const ifacesList = document.getElementById('ifaces-list');
+  ifacesList.innerHTML = (s.interfaces || []).length ? s.interfaces.map(i => {{
+    const cls = i.mode === 'monitor' ? 'ok' : 'warn';
+    return '<div class="subcard">' +
+      '<div class="row-between" style="margin-bottom:6px">' +
+        '<div><b>' + esc(i.name) + '</b> <span class="mono" style="color:var(--text-muted);font-size:11px">' + (i.is_usb ? 'USB' : 'INTERNAL') + ' · ' + esc(i.driver || '-') + '</span></div>' +
+        '<span class="pill mono ' + cls + '">' + esc(i.mode.toUpperCase()) + '</span>' +
+      '</div>' +
+      '<div class="row-between">' +
+        '<span class="mono" style="font-size:12px;color:var(--text-dim)">' + esc(i.mac || 'no mac') + '</span>' +
+        '<div class="controls">' +
+          '<button class="btn btn-sm" onclick="runMonitor(\\'on\\', \\'' + esc(i.name) + '\\')">Вкл</button>' +
+          '<button class="btn btn-sm" onclick="runMonitor(\\'off\\', \\'' + esc(i.name) + '\\')">Выкл</button>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }}).join('') : '<div class="subcard muted">Wi-Fi адаптеры не обнаружены</div>';
 
-  const netsBody = document.getElementById('nets-body');
-  netsBody.innerHTML = (s.networks || []).length ? s.networks.map((n, idx) => {{
-    return '<tr>' +
-      '<td>' + (idx + 1) + '</td>' +
+  // Logs bento list
+  const logsList = document.getElementById('logs-list');
+  const logs = s.logs || [];
+  logsList.innerHTML = logs.length ? logs.map(line =>
+    '<div class="subcard mono" style="font-size:12px;color:var(--text-dim);word-break:break-word">' + esc(line) + '</div>'
+  ).join('') : '<div class="subcard muted">Журнал пока пуст — выполните скан или аудит.</div>';
+
+  // Tags bento cloud
+  const tagCounts = {{}};
+  nets.forEach(n => {{
+    const encTag = (n.encryption || 'OPEN').split(' ')[0];
+    tagCounts['#' + encTag] = (tagCounts['#' + encTag] || 0) + 1;
+    if (n.vendor && n.vendor !== 'Unknown') {{
+      const v = '#' + n.vendor.split(' ')[0];
+      tagCounts[v] = (tagCounts[v] || 0) + 1;
+    }}
+  }});
+  const tagKeys = Object.keys(tagCounts);
+  document.getElementById('tags-cloud').innerHTML = tagKeys.length ? tagKeys.map(t =>
+    '<span class="tag-chip mono ' + (ACTIVE_FILTER === t ? 'active' : '') + '" onclick="setFilter(\\'' + esc(t) + '\\')">' + esc(t) + ' (' + tagCounts[t] + ')</span>'
+  ).join('') : '<span class="muted" style="padding:0">Запустите сканирование для сбора тегов протоколов и вендоров.</span>';
+
+  // Scanner table
+  const filteredNets = ACTIVE_FILTER ? nets.filter(n =>
+    ('#' + (n.encryption || '').split(' ')[0] === ACTIVE_FILTER) ||
+    ('#' + (n.vendor || '').split(' ')[0] === ACTIVE_FILTER)
+  ) : nets;
+  document.getElementById('nets-body').innerHTML = filteredNets.length ? filteredNets.map((n, idx) =>
+    '<tr>' +
+      '<td class="mono">' + (idx + 1) + '</td>' +
       '<td><b>' + esc(n.essid) + '</b></td>' +
-      '<td><code>' + esc(n.bssid) + '</code></td>' +
-      '<td>' + esc(n.channel) + '</td>' +
-      '<td>' + esc(n.power) + '</td>' +
-      '<td>' + esc(n.encryption) + '</td>' +
-      '<td>' + esc(n.clients_count) + '</td>' +
+      '<td class="mono">' + esc(n.bssid) + '</td>' +
+      '<td class="mono">' + esc(n.channel) + '</td>' +
+      '<td class="mono">' + esc(n.power) + '</td>' +
+      '<td class="mono">' + esc(n.encryption) + '</td>' +
+      '<td class="mono">' + esc(n.clients_count) + '</td>' +
       '<td>' + esc(n.vendor) + '</td>' +
-      '<td><button onclick="runWps(\\'' + esc(n.bssid) + '\\', \\'' + esc(n.channel) + '\\')">Проверить WPS</button></td>' +
-    '</tr>';
-  }}).join('') : '<tr><td colspan="9" class="muted">Нажмите «Сканировать эфир», чтобы увидеть сети рядом.</td></tr>';
+      '<td><button class="btn btn-sm" onclick="runWps(\\'' + esc(n.bssid) + '\\', \\'' + esc(n.channel) + '\\')">WPS Pixie</button></td>' +
+    '</tr>'
+  ).join('') : '<tr><td colspan="9" class="muted">Нажмите «Сканировать», чтобы увидеть сети рядом.</td></tr>';
 
+  // Channels
   const chBox = document.getElementById('channels-box');
   const chData = s.channels || {{}};
   if ((chData.stats || []).length) {{
     const maxAps = Math.max(...chData.stats.map(x => x.ap_count), 1);
-    chBox.innerHTML = '<b>Загруженность каналов</b> (лучшие 2.4ГГц: <code>' + esc((chData.best_24 || []).join(', ')) + '</code> · 5ГГц: <code>' + esc((chData.best_5 || []).join(', ')) + '</code>)' +
-      '<table style="margin-top:8px"><thead><tr><th>CH</th><th>AP</th><th>Клиенты</th><th>Нагрузка</th></tr></thead><tbody>' +
-      chData.stats.map(c => '<tr><td>' + c.channel + '</td><td>' + c.ap_count + '</td><td>' + c.client_count + '</td><td><span class="bar" style="width:' + Math.max(12, Math.round(c.ap_count / maxAps * 180)) + 'px"></span></td></tr>').join('') +
-      '</tbody></table>';
+    chBox.innerHTML = '<div class="subcard"><div class="micro-head mono" style="margin-bottom:8px"><span>ЗАГРУЖЕННОСТЬ КАНАЛОВ</span><span>ЛУЧШИЕ 2.4ГГЦ: ' + esc((chData.best_24 || []).join(', ')) + ' · 5ГГЦ: ' + esc((chData.best_5 || []).join(', ')) + '</span></div>' +
+      '<table><thead><tr><th>CH</th><th>AP</th><th>Клиенты</th><th>Нагрузка</th></tr></thead><tbody>' +
+      chData.stats.map(c => '<tr><td class="mono">' + c.channel + '</td><td class="mono">' + c.ap_count + '</td><td class="mono">' + c.client_count + '</td><td><span class="bar-track"><span class="bar-fill" style="width:' + Math.max(8, Math.round(c.ap_count / maxAps * 100)) + '%"></span></span></td></tr>').join('') +
+      '</tbody></table></div>';
   }} else {{
     chBox.innerHTML = '';
   }}
 
-  const riskColors = {{ CRITICAL:'#ef4444', HIGH:'#f97316', MEDIUM:'#eab308', LOW:'#38bdf8', OK:'#22c55e' }};
+  // Audit table
+  const riskCls = {{ CRITICAL:'danger', HIGH:'danger', MEDIUM:'warn', LOW:'ok', OK:'ok' }};
   const auditEntries = (s.latest_audit || {{}}).entries || [];
-  document.getElementById('audit-body').innerHTML = auditEntries.length ? auditEntries.map(e => {{
-    const col = riskColors[e.risk] || '#94a3b8';
-    return '<tr>' +
-      '<td><span class="badge" style="background:' + col + '">' + esc(e.risk) + '</span></td>' +
-      '<td>' + esc(e.essid) + '</td>' +
-      '<td><code>' + esc(e.bssid) + '</code></td>' +
+  document.getElementById('audit-body').innerHTML = auditEntries.length ? auditEntries.map(e =>
+    '<tr>' +
+      '<td><span class="pill mono ' + (riskCls[e.risk] || '') + '">' + esc(e.risk) + '</span></td>' +
+      '<td><b>' + esc(e.essid) + '</b></td>' +
+      '<td class="mono">' + esc(e.bssid) + '</td>' +
       '<td>' + esc(e.vendor) + '</td>' +
-      '<td>' + esc(e.channel) + '</td>' +
-      '<td>' + esc(e.encryption) + '</td>' +
+      '<td class="mono">' + esc(e.channel) + '</td>' +
+      '<td class="mono">' + esc(e.encryption) + '</td>' +
       '<td>' + esc(e.wps_status) + '</td>' +
-      '<td>' + esc(e.recommendation) + '</td></tr>';
-  }}).join('') : '<tr><td colspan="8" class="muted">Нет данных аудита — нажмите «Запустить аудит безопасности».</td></tr>';
+      '<td style="color:var(--text-dim)">' + esc(e.recommendation) + '</td>' +
+    '</tr>'
+  ).join('') : '<tr><td colspan="8" class="muted">Нет данных аудита — нажмите «Обновить аудит».</td></tr>';
 
+  // Files tables
   const renderFiles = (items, bucket) => items.length ? items.map(f => {{
-    const viewBtn = f.viewable ? '<a class="btn btn-view" href="/view/' + bucket + '/' + encodeURIComponent(f.name) + '" target="_blank">Открыть</a> ' : '';
-    const dlBtn = '<a class="btn btn-dl" href="/download/' + bucket + '/' + encodeURIComponent(f.name) + '" download>Скачать</a>';
-    return '<tr><td><code>' + esc(f.name) + '</code></td><td>' + esc(f.size_kb) + ' КБ</td><td>' + esc(f.mtime) + '</td><td>' + viewBtn + dlBtn + '</td></tr>';
-  }}).join('') : '<tr><td colspan="4" class="muted">Файлов пока нет.</td></tr>';
+    const viewBtn = f.viewable ? '<a class="btn btn-sm" href="/view/' + bucket + '/' + encodeURIComponent(f.name) + '" target="_blank">Открыть</a> ' : '';
+    const dlBtn = '<a class="btn btn-ice btn-sm" href="/download/' + bucket + '/' + encodeURIComponent(f.name) + '" download>Скачать</a>';
+    return '<tr><td class="mono">' + esc(f.name) + '</td><td class="mono">' + esc(f.size_kb) + ' КБ</td><td>' + viewBtn + dlBtn + '</td></tr>';
+  }}).join('') : '<tr><td colspan="3" class="muted">Файлов пока нет.</td></tr>';
 
   document.getElementById('reports-body').innerHTML = renderFiles(s.reports || [], 'reports');
   document.getElementById('captures-body').innerHTML = renderFiles(s.captures || [], 'captures');

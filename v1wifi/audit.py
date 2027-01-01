@@ -150,27 +150,27 @@ def render_markdown_report(entries: list[NetworkAuditEntry], generated_at: str) 
 
 
 def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
-    """Генерирует автономный HTML-отчёт аудита безопасности."""
-    risk_colors = {
-        "CRITICAL": "#ef4444",
-        "HIGH": "#f97316",
-        "MEDIUM": "#eab308",
-        "LOW": "#38bdf8",
-        "OK": "#22c55e",
+    """Генерирует автономный HTML-отчёт аудита безопасности в стиле Winter Concrete."""
+    risk_styles = {
+        "CRITICAL": ("rgba(252,165,165,0.35)", "#fca5a5"),
+        "HIGH": ("rgba(252,165,165,0.35)", "#fca5a5"),
+        "MEDIUM": ("rgba(252,211,77,0.35)", "#fcd34d"),
+        "LOW": ("rgba(134,239,172,0.25)", "#86efac"),
+        "OK": ("rgba(134,239,172,0.25)", "#86efac"),
     }
     rows_html: list[str] = []
     for e in entries:
-        color = risk_colors.get(e.risk, "#94a3b8")
+        bdr, txt = risk_styles.get(e.risk, ("#323744", "#8b919e"))
         rows_html.append(
             "<tr>"
-            f"<td><span class='badge' style='background:{color}'>{html.escape(e.risk)}</span></td>"
-            f"<td>{html.escape(e.essid)}</td>"
-            f"<td><code>{html.escape(e.bssid)}</code></td>"
+            f"<td><span class='pill mono' style='border-color:{bdr};color:{txt}'>{html.escape(e.risk)}</span></td>"
+            f"<td><b>{html.escape(e.essid)}</b></td>"
+            f"<td class='mono'>{html.escape(e.bssid)}</td>"
             f"<td>{html.escape(e.vendor)}</td>"
-            f"<td>{html.escape(e.channel)}</td>"
-            f"<td>{html.escape(e.encryption)}</td>"
+            f"<td class='mono'>{html.escape(e.channel)}</td>"
+            f"<td class='mono'>{html.escape(e.encryption)}</td>"
             f"<td>{html.escape(e.wps_status)}</td>"
-            f"<td>{html.escape(e.recommendation)}</td>"
+            f"<td style='color:#8b919e'>{html.escape(e.recommendation)}</td>"
             "</tr>"
         )
 
@@ -179,36 +179,46 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>V1Wifi Security Audit Report</title>
+<title>v1wifi // Отчёт аудита безопасности</title>
 <style>
-  body {{ font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; margin: 24px; }}
-  h1 {{ color: #38bdf8; margin-bottom: 6px; }}
-  .meta {{ color: #94a3b8; margin-bottom: 20px; }}
-  .cards {{ display: flex; gap: 16px; margin-bottom: 20px; flex-wrap: wrap; }}
-  .card {{ background: #1e293b; border: 1px solid #334155; border-radius: 10px; padding: 14px 20px; min-width: 180px; }}
-  .card strong {{ display: block; font-size: 24px; color: #f8fafc; }}
-  table {{ width: 100%; border-collapse: collapse; background: #1e293b; border-radius: 10px; overflow: hidden; }}
-  th, td {{ padding: 10px 12px; border-bottom: 1px solid #334155; text-align: left; font-size: 14px; }}
-  th {{ background: #0b1324; color: #38bdf8; }}
-  .badge {{ color: #0f172a; font-weight: 700; padding: 2px 8px; border-radius: 6px; font-size: 12px; }}
-  code {{ color: #a5f3fc; }}
+  body {{ font-family: Inter, system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 50% 0%, #13161d 0%, #090a0d 65%); color: #eceef2; margin: 0; padding: 28px; }}
+  .wrap {{ max-width: 1200px; margin: 0 auto; }}
+  .mono {{ font-family: "JetBrains Mono", ui-monospace, monospace; }}
+  .micro {{ font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #5d6370; margin-bottom: 10px; }}
+  h1 {{ margin: 0 0 6px; font-size: 26px; color: #f8fafc; }}
+  .meta {{ color: #8b919e; margin-bottom: 20px; font-size: 13px; }}
+  .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 18px; }}
+  .card {{ background: #111318; border: 1px solid #22252e; border-radius: 12px; padding: 16px 20px; }}
+  .card span {{ color: #8b919e; font-size: 12px; display: block; }}
+  .card strong {{ font-size: 24px; color: #f8fafc; margin-top: 4px; display: block; }}
+  .panel {{ background: #111318; border: 1px solid #22252e; border-radius: 12px; padding: 18px; overflow-x: auto; }}
+  table {{ width: 100%; border-collapse: collapse; }}
+  th, td {{ padding: 10px 12px; border-bottom: 1px solid #1b1e26; text-align: left; font-size: 13px; }}
+  th {{ color: #5d6370; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }}
+  tr:last-child td {{ border-bottom: none; }}
+  .pill {{ display: inline-block; padding: 3px 9px; border-radius: 7px; font-size: 11px; border: 1px solid #323744; background: #14171e; }}
 </style>
 </head>
 <body>
-  <h1>V1Wifi — Отчёт аудита безопасности 802.11</h1>
-  <div class="meta">Сформирован: {html.escape(generated_at)}</div>
+<div class="wrap">
+  <div class="micro mono">V1WIFI // WINTER CONCRETE · SECURITY AUDIT</div>
+  <h1>Отчёт аудита безопасности 802.11</h1>
+  <div class="meta mono">Сформирован: {html.escape(generated_at)}</div>
   <div class="cards">
-    <div class="card"><span>Всего сетей</span><strong>{len(entries)}</strong></div>
-    <div class="card"><span>Высокий/Крит. риск</span><strong>{high_count}</strong></div>
+    <div class="card"><span>Проверено сетей</span><strong class="mono">{len(entries)}</strong></div>
+    <div class="card"><span>Высокий / Критический риск</span><strong class="mono">{high_count}</strong></div>
   </div>
-  <table>
-    <thead>
-      <tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr>
-    </thead>
-    <tbody>
-      {''.join(rows_html)}
-    </tbody>
-  </table>
+  <div class="panel">
+    <table>
+      <thead>
+        <tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr>
+      </thead>
+      <tbody>
+        {''.join(rows_html)}
+      </tbody>
+    </table>
+  </div>
+</div>
 </body>
 </html>
 """
