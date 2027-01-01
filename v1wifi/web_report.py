@@ -36,7 +36,7 @@ from v1wifi.core import (
     set_monitor_mode,
     toggle_monitor_mode,
 )
-from v1wifi.i18n import SUPPORTED_LANGUAGES, normalize_language
+from v1wifi.i18n import SUPPORTED_LANGUAGES, normalize_language, pick
 from v1wifi.oui import lookup_vendor
 from v1wifi.themes import THEMES, get_theme_tokens, normalize_theme
 from v1wifi.updater import check_for_updates
@@ -175,18 +175,19 @@ def _collect_state_payload(reports_dir: Path, captures_dir: Path, force_update: 
     ] if captures_dir.is_dir() else []
 
     cfg = load_config()
+    lang = normalize_language(str(cfg.get("language", "ru")))
     latest_audit = _load_latest_audit_json(reports_dir)
     return {
         "version": __version__,
         "is_root": is_root(),
-        "language": normalize_language(str(cfg.get("language", "ru"))),
+        "language": lang,
         "theme": normalize_theme(str(cfg.get("ui_theme", "winter_concrete"))),
         "themes": THEMES,
         "interfaces": interfaces,
         "update": upd,
         "networks": _LAST_SCAN_CACHE,
         "channels": _LAST_CHANNELS_CACHE,
-        "latest_audit": latest_audit or {"generated_at": "нет данных", "entries": []},
+        "latest_audit": latest_audit or {"generated_at": pick("нет данных", "no data", lang=lang), "entries": []},
         "logs": _read_recent_log_lines(reports_dir),
         "reports": report_files,
         "captures": capture_files,
@@ -427,7 +428,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       </select>
       <button id="btn-top-scan" class="btn btn-ice btn-sm" onclick="runScan()">+ Скан</button>
       <span id="update-pill" class="pill mono">...</span>
-      <button class="btn btn-sm" onclick="checkUpdates(true)" title="Проверить обновления">↻</button>
+      <button id="btn-refresh-upd" class="btn btn-sm" onclick="checkUpdates(true)" title="Проверить обновления">↻</button>
       <span class="pill mono">{root_label}</span>
     </div>
   </div>
@@ -443,7 +444,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   <section class="hero-grid">
     <div class="card">
       <div class="micro-head mono">
-        <span>802.11 AUDIT // WINTER CONCRETE</span>
+        <span>802.11 AUDIT // {html.escape(t['tag'])}</span>
         <span>BUILD {ver}</span>
       </div>
       <h1 id="hero-title" class="hero-title">Аудит Wi-Fi сетей, перехват Handshake и чистая диагностика без визуального шума.</h1>
@@ -460,7 +461,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
 
     <div class="card">
       <div class="micro-head mono">
-        <span>ТЕЛЕМЕТРИЯ</span>
+        <span id="hdr-telemetry">ТЕЛЕМЕТРИЯ</span>
         <span id="sys-badge">SYS // OK</span>
       </div>
       <div class="telemetry-grid">
@@ -488,28 +489,28 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   <section class="bento-grid">
     <div class="card">
       <div class="micro-head mono">
-        <span>АДАПТЕРЫ И МОНИТОР</span>
+        <span id="hdr-adapters">АДАПТЕРЫ И МОНИТОР</span>
         <a href="#" onclick="runMonitor('kill', ''); return false;">CHECK KILL</a>
       </div>
-      <h2 class="section-title">Беспроводные интерфейсы</h2>
+      <h2 id="title-adapters" class="section-title">Беспроводные интерфейсы</h2>
       <div id="ifaces-list" class="stack"></div>
     </div>
 
     <div class="card">
       <div class="micro-head mono">
-        <span>ЖУРНАЛ СОБЫТИЙ</span>
-        <a href="#files">ЛОГИ</a>
+        <span id="hdr-logs">ЖУРНАЛ СОБЫТИЙ</span>
+        <a id="lnk-logs" href="#files">ЛОГИ</a>
       </div>
-      <h2 class="section-title">Последние действия</h2>
+      <h2 id="title-logs" class="section-title">Последние действия</h2>
       <div id="logs-list" class="stack"></div>
     </div>
 
     <div class="card">
       <div class="micro-head mono">
-        <span>ТЕГИ ЭФИРА</span>
-        <a href="#scanner" onclick="setFilter(''); return false;">СБРОС</a>
+        <span id="hdr-tags">ТЕГИ ЭФИРА</span>
+        <a id="lnk-reset" href="#scanner" onclick="setFilter(''); return false;">СБРОС</a>
       </div>
-      <h2 class="section-title">Протоколы и вендоры</h2>
+      <h2 id="title-tags" class="section-title">Протоколы и вендоры</h2>
       <div id="tags-cloud" class="tag-cloud"></div>
     </div>
   </section>
@@ -521,25 +522,25 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       <span>ENTERPRISE / HOME AUDIT</span>
     </div>
     <div class="row-between" style="margin-bottom:14px">
-      <h2 class="section-title" style="margin:0">Сканер сетей и проверка WPS Pixie Dust</h2>
+      <h2 id="title-scanner" class="section-title" style="margin:0">Сканер сетей и проверка WPS Pixie Dust</h2>
       <div class="controls">
         <select id="scan-band">
-          <option value="bg">2.4 ГГц (bg)</option>
-          <option value="a">5 ГГц (a)</option>
-          <option value="abg">Все диапазоны (abg)</option>
+          <option id="opt-band-bg" value="bg">2.4 ГГц (bg)</option>
+          <option id="opt-band-a" value="a">5 ГГц (a)</option>
+          <option id="opt-band-abg" value="abg">Все диапазоны (abg)</option>
         </select>
         <select id="scan-sec">
-          <option value="6">6 сек</option>
-          <option value="10" selected>10 сек</option>
-          <option value="15">15 сек</option>
+          <option id="opt-sec-6" value="6">6 сек</option>
+          <option id="opt-sec-10" value="10" selected>10 сек</option>
+          <option id="opt-sec-15" value="15">15 сек</option>
         </select>
-        <button class="btn btn-ice" onclick="runScan()">Сканировать</button>
-        <button class="btn" onclick="runChannels()">Каналы</button>
+        <button id="btn-scan-run" class="btn btn-ice" onclick="runScan()">Сканировать</button>
+        <button id="btn-scan-channels" class="btn" onclick="runChannels()">Каналы</button>
       </div>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>#</th><th>ESSID</th><th>BSSID</th><th>CH</th><th>PWR</th><th>Шифрование</th><th>Клиенты</th><th>Вендор</th><th>WPS</th></tr></thead>
+        <thead><tr><th>#</th><th>ESSID</th><th>BSSID</th><th>CH</th><th>PWR</th><th id="th-enc">Шифрование</th><th id="th-clients">Клиенты</th><th id="th-vendor">Вендор</th><th>WPS</th></tr></thead>
         <tbody id="nets-body"></tbody>
       </table>
     </div>
@@ -552,12 +553,12 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       <span>HANDSHAKE // WORDLIST</span>
       <span>WPACLEAN + AIRCRACK-NG</span>
     </div>
-    <h2 class="section-title">Очистка Handshake и проверка пароля по словарю</h2>
+    <h2 id="title-handshake" class="section-title">Очистка Handshake и проверка пароля по словарю</h2>
     <div class="controls" style="margin-bottom:10px">
       <select id="cap-select"></select>
       <input id="wordlist-path" type="text" value="/usr/share/wordlists/rockyou.txt" placeholder="Путь к словарю паролей">
-      <button class="btn" onclick="cleanCap()">Очистить (wpaclean)</button>
-      <button class="btn btn-ice" onclick="runWordlist()">Проверить по словарю</button>
+      <button id="btn-hs-clean" class="btn" onclick="cleanCap()">Очистить (wpaclean)</button>
+      <button id="btn-hs-crack" class="btn btn-ice" onclick="runWordlist()">Проверить по словарю</button>
     </div>
     <div id="wordlist-result" class="mono" style="font-size:12px;color:var(--text-dim)">Выберите .cap из captures/ и укажите путь к словарю.</div>
   </section>
@@ -569,12 +570,12 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       <span id="audit-time">нет данных</span>
     </div>
     <div class="row-between" style="margin-bottom:14px">
-      <h2 class="section-title" style="margin:0">Результаты аудита безопасности</h2>
-      <button class="btn" onclick="runAudit()">Обновить аудит</button>
+      <h2 id="title-audit" class="section-title" style="margin:0">Результаты аудита безопасности</h2>
+      <button id="btn-audit-refresh" class="btn" onclick="runAudit()">Обновить аудит</button>
     </div>
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr></thead>
+        <thead><tr><th id="th-a-risk">Риск</th><th>ESSID</th><th>BSSID</th><th id="th-a-vendor">Вендор</th><th>CH</th><th id="th-a-enc">Шифрование</th><th>WPS</th><th id="th-a-recs">Рекомендации</th></tr></thead>
         <tbody id="audit-body"></tbody>
       </table>
     </div>
@@ -584,20 +585,20 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   <section id="files" class="hero-grid" style="grid-template-columns:1fr 1fr">
     <div class="card">
       <div class="micro-head mono"><span>REPORTS/</span><span>JSON · MD · HTML · LOG</span></div>
-      <h2 class="section-title">Отчёты и логи</h2>
+      <h2 id="title-reports" class="section-title">Отчёты и логи</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Файл</th><th>Размер</th><th>Действия</th></tr></thead>
+          <thead><tr><th id="th-r-file">Файл</th><th id="th-r-size">Размер</th><th id="th-r-actions">Действия</th></tr></thead>
           <tbody id="reports-body"></tbody>
         </table>
       </div>
     </div>
     <div class="card">
       <div class="micro-head mono"><span>CAPTURES/</span><span>CAP · PCAPNG · HC22000</span></div>
-      <h2 class="section-title">Захваты трафика</h2>
+      <h2 id="title-captures" class="section-title">Захваты трафика</h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Файл</th><th>Размер</th><th>Действия</th></tr></thead>
+          <thead><tr><th id="th-c-file">Файл</th><th id="th-c-size">Размер</th><th id="th-c-actions">Действия</th></tr></thead>
           <tbody id="captures-body"></tbody>
         </table>
       </div>
@@ -618,14 +619,28 @@ const API_TOKEN = {json.dumps(api_token)};
 let CURRENT_STATE = {initial_json};
 let ACTIVE_FILTER = '';
 
-const COMMANDS = [
-  {{ label: 'Сканировать Wi-Fi эфир', hint: 'Scan', fn: () => runScan() }},
-  {{ label: 'Запустить аудит безопасности (HTML/MD/JSON)', hint: 'Audit', fn: () => runAudit() }},
-  {{ label: 'Анализ загруженности каналов', hint: 'Channels', fn: () => runChannels() }},
-  {{ label: 'Остановить конфликтующие процессы (check kill)', hint: 'Monitor', fn: () => runMonitor('kill', '') }},
-  {{ label: 'Проверить обновления на GitHub', hint: 'Updates', fn: () => checkUpdates(true) }},
-  {{ label: 'Перейти к отчётам и загрузкам', hint: '#files', fn: () => location.hash = '#files' }},
-];
+function curLang() {{
+  return (CURRENT_STATE && CURRENT_STATE.language === 'en') ? 'en' : 'ru';
+}}
+
+const COMMANDS = {{
+  ru: [
+    {{ label: 'Сканировать Wi-Fi эфир', hint: 'Scan', fn: () => runScan() }},
+    {{ label: 'Запустить аудит безопасности (HTML/MD/JSON)', hint: 'Audit', fn: () => runAudit() }},
+    {{ label: 'Анализ загруженности каналов', hint: 'Channels', fn: () => runChannels() }},
+    {{ label: 'Остановить конфликтующие процессы (check kill)', hint: 'Monitor', fn: () => runMonitor('kill', '') }},
+    {{ label: 'Проверить обновления на GitHub', hint: 'Updates', fn: () => checkUpdates(true) }},
+    {{ label: 'Перейти к отчётам и загрузкам', hint: '#files', fn: () => location.hash = '#files' }}
+  ],
+  en: [
+    {{ label: 'Scan Wi-Fi spectrum', hint: 'Scan', fn: () => runScan() }},
+    {{ label: 'Run security audit (HTML/MD/JSON)', hint: 'Audit', fn: () => runAudit() }},
+    {{ label: 'Analyze channel load', hint: 'Channels', fn: () => runChannels() }},
+    {{ label: 'Stop conflicting services (check kill)', hint: 'Monitor', fn: () => runMonitor('kill', '') }},
+    {{ label: 'Check GitHub updates', hint: 'Updates', fn: () => checkUpdates(true) }},
+    {{ label: 'Jump to reports & downloads', hint: '#files', fn: () => location.hash = '#files' }}
+  ]
+}};
 
 function esc(val) {{
   return String(val ?? '').replace(/[&<>"']/g, c => ({{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}}[c]));
@@ -652,16 +667,20 @@ function openPalette() {{
 }}
 function closePalette() {{ document.getElementById('cmd-backdrop').classList.remove('open'); }}
 function renderPalette() {{
+  const lang = curLang();
+  const txt = UI_TEXT[lang] || UI_TEXT.ru;
+  const cmds = COMMANDS[lang] || COMMANDS.ru;
   const q = document.getElementById('cmd-search').value.trim().toLowerCase();
   const list = document.getElementById('cmd-list');
-  const matched = COMMANDS.filter(c => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
-  list.innerHTML = matched.map((c, idx) =>
-    '<button class="cmd-item" onclick="execPalette(' + COMMANDS.indexOf(c) + ')"><span>' + esc(c.label) + '</span><span class="mono" style="color:var(--text-muted)">' + esc(c.hint) + '</span></button>'
-  ).join('') || '<div class="muted">Ничего не найдено</div>';
+  const matched = cmds.filter(c => !q || c.label.toLowerCase().includes(q) || c.hint.toLowerCase().includes(q));
+  list.innerHTML = matched.map(c =>
+    '<button class="cmd-item" onclick="execPalette(' + cmds.indexOf(c) + ')"><span>' + esc(c.label) + '</span><span class="mono" style="color:var(--text-muted)">' + esc(c.hint) + '</span></button>'
+  ).join('') || '<div class="muted">' + esc(txt.cmdEmpty) + '</div>';
 }}
 function execPalette(idx) {{
+  const cmds = COMMANDS[curLang()] || COMMANDS.ru;
   closePalette();
-  COMMANDS[idx].fn();
+  if (cmds[idx]) cmds[idx].fn();
 }}
 document.addEventListener('keydown', e => {{
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {{ e.preventDefault(); openPalette(); }}
@@ -669,7 +688,8 @@ document.addEventListener('keydown', e => {{
 }});
 
 async function apiPost(path, payload) {{
-  setStatus('Выполнение операции...', path);
+  const txt = UI_TEXT[curLang()] || UI_TEXT.ru;
+  setStatus(txt.opRunning, path);
   const buttons = document.querySelectorAll('button');
   buttons.forEach(b => b.disabled = true);
   try {{
@@ -679,25 +699,27 @@ async function apiPost(path, payload) {{
       body: JSON.stringify(payload || {{}})
     }});
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Ошибка запроса');
+    if (!res.ok) throw new Error(data.error || txt.reqErr);
     if (data.state) CURRENT_STATE = data.state;
     renderAll();
-    setStatus(data.message || 'Готово', new Date().toLocaleTimeString());
+    const afterTxt = UI_TEXT[curLang()] || UI_TEXT.ru;
+    setStatus(data.message || afterTxt.opDone, new Date().toLocaleTimeString());
     return data;
   }} catch (err) {{
-    setStatus('Ошибка: ' + err.message);
+    setStatus(txt.errPrefix + err.message);
   }} finally {{
     buttons.forEach(b => b.disabled = false);
   }}
 }}
 
 async function checkUpdates(force) {{
-  setStatus('Проверка обновлений на GitHub...');
+  const txt = UI_TEXT[curLang()] || UI_TEXT.ru;
+  setStatus(txt.checkingUpd);
   const res = await fetch('/api/updates?force=' + (force ? '1' : '0'));
   const upd = await res.json();
   CURRENT_STATE.update = upd;
   renderAll();
-  setStatus(upd.update_available ? ('Доступно обновление v' + upd.latest_version) : upd.message);
+  setStatus(upd.update_available ? (txt.updAvail + upd.latest_version) : upd.message);
 }}
 
 function runMonitor(action, iface) {{ return apiPost('/api/monitor', {{ action, iface }}); }}
@@ -723,14 +745,22 @@ function runWps(bssid, channel) {{ return apiPost('/api/wps', {{ bssid, channel 
 function cleanCap() {{
   const file = document.getElementById('cap-select').value;
   return apiPost('/api/clean', {{ file }}).then(d => {{
-    if (d && d.message) document.getElementById('wordlist-result').textContent = d.message;
+    if (d && d.message) {{
+      const el = document.getElementById('wordlist-result');
+      el.dataset.custom = '1';
+      el.textContent = d.message;
+    }}
   }});
 }}
 function runWordlist() {{
   const file = document.getElementById('cap-select').value;
   const wordlist = document.getElementById('wordlist-path').value;
   return apiPost('/api/wordlist', {{ file, wordlist }}).then(d => {{
-    if (d && d.message) document.getElementById('wordlist-result').textContent = d.message;
+    if (d && d.message) {{
+      const el = document.getElementById('wordlist-result');
+      el.dataset.custom = '1';
+      el.textContent = d.message;
+    }}
   }});
 }}
 
@@ -756,7 +786,69 @@ const UI_TEXT = {{
     lblIfaces: 'Адаптеров',
     lblNets: 'Сетей в эфире',
     lblReports: 'Отчётов',
-    lblCaptures: 'Захватов'
+    lblCaptures: 'Захватов',
+    hdrTelemetry: 'ТЕЛЕМЕТРИЯ',
+    hdrAdapters: 'АДАПТЕРЫ И МОНИТОР',
+    titleAdapters: 'Беспроводные интерфейсы',
+    hdrLogs: 'ЖУРНАЛ СОБЫТИЙ',
+    lnkLogs: 'ЛОГИ',
+    titleLogs: 'Последние действия',
+    hdrTags: 'ТЕГИ ЭФИРА',
+    lnkReset: 'СБРОС',
+    titleTags: 'Протоколы и вендоры',
+    titleScanner: 'Сканер сетей и проверка WPS Pixie Dust',
+    optBandBg: '2.4 ГГц (bg)',
+    optBandA: '5 ГГц (a)',
+    optBandAbg: 'Все диапазоны (abg)',
+    secSuffix: ' сек',
+    btnScanRun: 'Сканировать',
+    btnScanChannels: 'Каналы',
+    thEnc: 'Шифрование',
+    thClients: 'Клиенты',
+    thVendor: 'Вендор',
+    titleHandshake: 'Очистка Handshake и проверка пароля по словарю',
+    phWordlist: 'Путь к словарю паролей',
+    btnHsClean: 'Очистить (wpaclean)',
+    btnHsCrack: 'Проверить по словарю',
+    wordlistHint: 'Выберите .cap из captures/ и укажите путь к словарю.',
+    noData: 'нет данных',
+    titleAudit: 'Результаты аудита безопасности',
+    btnAuditRefresh: 'Обновить аудит',
+    thRisk: 'Риск',
+    thRecs: 'Рекомендации',
+    titleReports: 'Отчёты и логи',
+    titleCaptures: 'Захваты трафика',
+    thFile: 'Файл',
+    thSize: 'Размер',
+    thActions: 'Действия',
+    phCmd: 'Команда или фильтр... (Esc чтобы закрыть)',
+    cmdEmpty: 'Ничего не найдено',
+    opRunning: 'Выполнение операции...',
+    reqErr: 'Ошибка запроса',
+    opDone: 'Готово',
+    errPrefix: 'Ошибка: ',
+    checkingUpd: 'Проверка обновлений на GitHub...',
+    updAvail: 'Доступно обновление v',
+    titleTheme: 'Тема оформления',
+    titleRefresh: 'Проверить обновления',
+    btnOn: 'Вкл',
+    btnOff: 'Выкл',
+    noMac: 'нет MAC',
+    noIfaces: 'Wi-Fi адаптеры не обнаружены',
+    noLogs: 'Журнал пока пуст — выполните скан или аудит.',
+    noTags: 'Запустите сканирование для сбора тегов протоколов и вендоров.',
+    noNets: 'Нажмите «Сканировать», чтобы увидеть сети рядом.',
+    chHdr: 'ЗАГРУЖЕННОСТЬ КАНАЛОВ',
+    chBest: 'ЛУЧШИЕ 2.4ГГЦ',
+    ch5g: '5ГГЦ',
+    chClients: 'Клиенты',
+    chLoad: 'Нагрузка',
+    noAudit: 'Нет данных аудита — нажмите «Обновить аудит».',
+    btnView: 'Открыть',
+    btnDownload: 'Скачать',
+    kbUnit: 'КБ',
+    noFiles: 'Файлов пока нет.',
+    noCapsOpt: 'Нет .cap файлов в captures/'
   }},
   en: {{
     heroTitle: '802.11 Wi-Fi audit, Handshake capture and clean diagnostics without visual clutter.',
@@ -772,7 +864,69 @@ const UI_TEXT = {{
     lblIfaces: 'Adapters',
     lblNets: 'Networks',
     lblReports: 'Reports',
-    lblCaptures: 'Captures'
+    lblCaptures: 'Captures',
+    hdrTelemetry: 'TELEMETRY',
+    hdrAdapters: 'ADAPTERS & MONITOR',
+    titleAdapters: 'Wireless Interfaces',
+    hdrLogs: 'EVENT LOG',
+    lnkLogs: 'LOGS',
+    titleLogs: 'Recent Activity',
+    hdrTags: 'SPECTRUM TAGS',
+    lnkReset: 'RESET',
+    titleTags: 'Protocols & Vendors',
+    titleScanner: 'Network Scanner & WPS Pixie Dust Check',
+    optBandBg: '2.4 GHz (bg)',
+    optBandA: '5 GHz (a)',
+    optBandAbg: 'All bands (abg)',
+    secSuffix: 's',
+    btnScanRun: 'Scan',
+    btnScanChannels: 'Channels',
+    thEnc: 'Encryption',
+    thClients: 'Clients',
+    thVendor: 'Vendor',
+    titleHandshake: 'Handshake Clean & Wordlist Password Audit',
+    phWordlist: 'Path to password wordlist',
+    btnHsClean: 'Clean (wpaclean)',
+    btnHsCrack: 'Run Wordlist Audit',
+    wordlistHint: 'Select a .cap file from captures/ and specify wordlist path.',
+    noData: 'no data',
+    titleAudit: 'Security Audit Results',
+    btnAuditRefresh: 'Refresh Audit',
+    thRisk: 'Risk',
+    thRecs: 'Recommendations',
+    titleReports: 'Reports & Logs',
+    titleCaptures: 'Packet Captures',
+    thFile: 'File',
+    thSize: 'Size',
+    thActions: 'Actions',
+    phCmd: 'Command or filter... (Esc to close)',
+    cmdEmpty: 'No matching commands',
+    opRunning: 'Running operation...',
+    reqErr: 'Request failed',
+    opDone: 'Done',
+    errPrefix: 'Error: ',
+    checkingUpd: 'Checking GitHub updates...',
+    updAvail: 'Update available v',
+    titleTheme: 'UI Theme',
+    titleRefresh: 'Check updates',
+    btnOn: 'On',
+    btnOff: 'Off',
+    noMac: 'no mac',
+    noIfaces: 'No Wi-Fi adapters detected',
+    noLogs: 'Event log is empty — run a scan or audit.',
+    noTags: 'Run a scan to collect protocol and vendor tags.',
+    noNets: 'Click "Scan" to discover nearby networks.',
+    chHdr: 'CHANNEL CONGESTION',
+    chBest: 'BEST 2.4GHZ',
+    ch5g: '5GHZ',
+    chClients: 'Clients',
+    chLoad: 'Load',
+    noAudit: 'No audit data yet — click "Refresh Audit".',
+    btnView: 'Open',
+    btnDownload: 'Download',
+    kbUnit: 'KB',
+    noFiles: 'No files yet.',
+    noCapsOpt: 'No .cap files in captures/'
   }}
 }};
 
@@ -794,9 +948,13 @@ function applyThemeAndLang(s) {{
     root.setProperty('--ice', t.ice);
     root.setProperty('--ice-text', t.ice_text);
   }}
+  const lang = s.language === 'en' ? 'en' : 'ru';
+  document.documentElement.lang = lang;
   document.getElementById('theme-select').value = s.theme || 'winter_concrete';
-  document.getElementById('lang-select').value = s.language || 'ru';
-  const txt = UI_TEXT[s.language] || UI_TEXT.ru;
+  document.getElementById('lang-select').value = lang;
+  const txt = UI_TEXT[lang] || UI_TEXT.ru;
+  document.getElementById('theme-select').title = txt.titleTheme;
+  document.getElementById('btn-refresh-upd').title = txt.titleRefresh;
   document.getElementById('hero-title').textContent = txt.heroTitle;
   document.getElementById('hero-desc').textContent = txt.heroDesc;
   document.getElementById('btn-hero-scan').textContent = txt.scanBtn;
@@ -811,10 +969,53 @@ function applyThemeAndLang(s) {{
   document.getElementById('lbl-nets').textContent = txt.lblNets;
   document.getElementById('lbl-reports').textContent = txt.lblReports;
   document.getElementById('lbl-captures').textContent = txt.lblCaptures;
+  document.getElementById('hdr-telemetry').textContent = txt.hdrTelemetry;
+  document.getElementById('hdr-adapters').textContent = txt.hdrAdapters;
+  document.getElementById('title-adapters').textContent = txt.titleAdapters;
+  document.getElementById('hdr-logs').textContent = txt.hdrLogs;
+  document.getElementById('lnk-logs').textContent = txt.lnkLogs;
+  document.getElementById('title-logs').textContent = txt.titleLogs;
+  document.getElementById('hdr-tags').textContent = txt.hdrTags;
+  document.getElementById('lnk-reset').textContent = txt.lnkReset;
+  document.getElementById('title-tags').textContent = txt.titleTags;
+  document.getElementById('title-scanner').textContent = txt.titleScanner;
+  document.getElementById('opt-band-bg').textContent = txt.optBandBg;
+  document.getElementById('opt-band-a').textContent = txt.optBandA;
+  document.getElementById('opt-band-abg').textContent = txt.optBandAbg;
+  document.getElementById('opt-sec-6').textContent = '6' + txt.secSuffix;
+  document.getElementById('opt-sec-10').textContent = '10' + txt.secSuffix;
+  document.getElementById('opt-sec-15').textContent = '15' + txt.secSuffix;
+  document.getElementById('btn-scan-run').textContent = txt.btnScanRun;
+  document.getElementById('btn-scan-channels').textContent = txt.btnScanChannels;
+  document.getElementById('th-enc').textContent = txt.thEnc;
+  document.getElementById('th-clients').textContent = txt.thClients;
+  document.getElementById('th-vendor').textContent = txt.thVendor;
+  document.getElementById('title-handshake').textContent = txt.titleHandshake;
+  document.getElementById('wordlist-path').placeholder = txt.phWordlist;
+  document.getElementById('btn-hs-clean').textContent = txt.btnHsClean;
+  document.getElementById('btn-hs-crack').textContent = txt.btnHsCrack;
+  const wlRes = document.getElementById('wordlist-result');
+  if (wlRes.dataset.custom !== '1') wlRes.textContent = txt.wordlistHint;
+  document.getElementById('title-audit').textContent = txt.titleAudit;
+  document.getElementById('btn-audit-refresh').textContent = txt.btnAuditRefresh;
+  document.getElementById('th-a-risk').textContent = txt.thRisk;
+  document.getElementById('th-a-vendor').textContent = txt.thVendor;
+  document.getElementById('th-a-enc').textContent = txt.thEnc;
+  document.getElementById('th-a-recs').textContent = txt.thRecs;
+  document.getElementById('title-reports').textContent = txt.titleReports;
+  document.getElementById('title-captures').textContent = txt.titleCaptures;
+  document.getElementById('th-r-file').textContent = txt.thFile;
+  document.getElementById('th-r-size').textContent = txt.thSize;
+  document.getElementById('th-r-actions').textContent = txt.thActions;
+  document.getElementById('th-c-file').textContent = txt.thFile;
+  document.getElementById('th-c-size').textContent = txt.thSize;
+  document.getElementById('th-c-actions').textContent = txt.thActions;
+  document.getElementById('cmd-search').placeholder = txt.phCmd;
 }}
 
 function renderAll() {{
   const s = CURRENT_STATE;
+  const txt = UI_TEXT[curLang()] || UI_TEXT.ru;
   applyThemeAndLang(s);
   const upd = s.update || {{}};
   const pill = document.getElementById('update-pill');
@@ -834,7 +1035,7 @@ function renderAll() {{
   document.getElementById('card-nets').textContent = nets.length;
   document.getElementById('card-reports').textContent = (s.reports || []).length;
   document.getElementById('card-captures').textContent = (s.captures || []).length;
-  document.getElementById('audit-time').textContent = (s.latest_audit || {{}}).generated_at || 'нет данных';
+  document.getElementById('audit-time').textContent = (s.latest_audit || {{}}).generated_at || txt.noData;
 
   // Adapters bento list
   const ifacesList = document.getElementById('ifaces-list');
@@ -846,21 +1047,21 @@ function renderAll() {{
         '<span class="pill mono ' + cls + '">' + esc(i.mode.toUpperCase()) + '</span>' +
       '</div>' +
       '<div class="row-between">' +
-        '<span class="mono" style="font-size:12px;color:var(--text-dim)">' + esc(i.mac || 'no mac') + '</span>' +
+        '<span class="mono" style="font-size:12px;color:var(--text-dim)">' + esc(i.mac || txt.noMac) + '</span>' +
         '<div class="controls">' +
-          '<button class="btn btn-sm" onclick="runMonitor(\\'on\\', \\'' + esc(i.name) + '\\')">Вкл</button>' +
-          '<button class="btn btn-sm" onclick="runMonitor(\\'off\\', \\'' + esc(i.name) + '\\')">Выкл</button>' +
+          '<button class="btn btn-sm" onclick="runMonitor(\\'on\\', \\'' + esc(i.name) + '\\')">' + esc(txt.btnOn) + '</button>' +
+          '<button class="btn btn-sm" onclick="runMonitor(\\'off\\', \\'' + esc(i.name) + '\\')">' + esc(txt.btnOff) + '</button>' +
         '</div>' +
       '</div>' +
     '</div>';
-  }}).join('') : '<div class="subcard muted">Wi-Fi адаптеры не обнаружены</div>';
+  }}).join('') : '<div class="subcard muted">' + esc(txt.noIfaces) + '</div>';
 
   // Logs bento list
   const logsList = document.getElementById('logs-list');
   const logs = s.logs || [];
   logsList.innerHTML = logs.length ? logs.map(line =>
     '<div class="subcard mono" style="font-size:12px;color:var(--text-dim);word-break:break-word">' + esc(line) + '</div>'
-  ).join('') : '<div class="subcard muted">Журнал пока пуст — выполните скан или аудит.</div>';
+  ).join('') : '<div class="subcard muted">' + esc(txt.noLogs) + '</div>';
 
   // Tags bento cloud
   const tagCounts = {{}};
@@ -875,7 +1076,7 @@ function renderAll() {{
   const tagKeys = Object.keys(tagCounts);
   document.getElementById('tags-cloud').innerHTML = tagKeys.length ? tagKeys.map(t =>
     '<span class="tag-chip mono ' + (ACTIVE_FILTER === t ? 'active' : '') + '" onclick="setFilter(\\'' + esc(t) + '\\')">' + esc(t) + ' (' + tagCounts[t] + ')</span>'
-  ).join('') : '<span class="muted" style="padding:0">Запустите сканирование для сбора тегов протоколов и вендоров.</span>';
+  ).join('') : '<span class="muted" style="padding:0">' + esc(txt.noTags) + '</span>';
 
   // Scanner table
   const filteredNets = ACTIVE_FILTER ? nets.filter(n =>
@@ -894,15 +1095,15 @@ function renderAll() {{
       '<td>' + esc(n.vendor) + '</td>' +
       '<td><button class="btn btn-sm" onclick="runWps(\\'' + esc(n.bssid) + '\\', \\'' + esc(n.channel) + '\\')">WPS Pixie</button></td>' +
     '</tr>'
-  ).join('') : '<tr><td colspan="9" class="muted">Нажмите «Сканировать», чтобы увидеть сети рядом.</td></tr>';
+  ).join('') : '<tr><td colspan="9" class="muted">' + esc(txt.noNets) + '</td></tr>';
 
   // Channels
   const chBox = document.getElementById('channels-box');
   const chData = s.channels || {{}};
   if ((chData.stats || []).length) {{
     const maxAps = Math.max(...chData.stats.map(x => x.ap_count), 1);
-    chBox.innerHTML = '<div class="subcard"><div class="micro-head mono" style="margin-bottom:8px"><span>ЗАГРУЖЕННОСТЬ КАНАЛОВ</span><span>ЛУЧШИЕ 2.4ГГЦ: ' + esc((chData.best_24 || []).join(', ')) + ' · 5ГГЦ: ' + esc((chData.best_5 || []).join(', ')) + '</span></div>' +
-      '<table><thead><tr><th>CH</th><th>AP</th><th>Клиенты</th><th>Нагрузка</th></tr></thead><tbody>' +
+    chBox.innerHTML = '<div class="subcard"><div class="micro-head mono" style="margin-bottom:8px"><span>' + esc(txt.chHdr) + '</span><span>' + esc(txt.chBest) + ': ' + esc((chData.best_24 || []).join(', ')) + ' · ' + esc(txt.ch5g) + ': ' + esc((chData.best_5 || []).join(', ')) + '</span></div>' +
+      '<table><thead><tr><th>CH</th><th>AP</th><th>' + esc(txt.chClients) + '</th><th>' + esc(txt.chLoad) + '</th></tr></thead><tbody>' +
       chData.stats.map(c => '<tr><td class="mono">' + c.channel + '</td><td class="mono">' + c.ap_count + '</td><td class="mono">' + c.client_count + '</td><td><span class="bar-track"><span class="bar-fill" style="width:' + Math.max(8, Math.round(c.ap_count / maxAps * 100)) + '%"></span></span></td></tr>').join('') +
       '</tbody></table></div>';
   }} else {{
@@ -923,14 +1124,14 @@ function renderAll() {{
       '<td>' + esc(e.wps_status) + '</td>' +
       '<td style="color:var(--text-dim)">' + esc(e.recommendation) + '</td>' +
     '</tr>'
-  ).join('') : '<tr><td colspan="8" class="muted">Нет данных аудита — нажмите «Обновить аудит».</td></tr>';
+  ).join('') : '<tr><td colspan="8" class="muted">' + esc(txt.noAudit) + '</td></tr>';
 
   // Files tables
   const renderFiles = (items, bucket) => items.length ? items.map(f => {{
-    const viewBtn = f.viewable ? '<a class="btn btn-sm" href="/view/' + bucket + '/' + encodeURIComponent(f.name) + '" target="_blank">Открыть</a> ' : '';
-    const dlBtn = '<a class="btn btn-ice btn-sm" href="/download/' + bucket + '/' + encodeURIComponent(f.name) + '" download>Скачать</a>';
-    return '<tr><td class="mono">' + esc(f.name) + '</td><td class="mono">' + esc(f.size_kb) + ' КБ</td><td>' + viewBtn + dlBtn + '</td></tr>';
-  }}).join('') : '<tr><td colspan="3" class="muted">Файлов пока нет.</td></tr>';
+    const viewBtn = f.viewable ? '<a class="btn btn-sm" href="/view/' + bucket + '/' + encodeURIComponent(f.name) + '" target="_blank">' + esc(txt.btnView) + '</a> ' : '';
+    const dlBtn = '<a class="btn btn-ice btn-sm" href="/download/' + bucket + '/' + encodeURIComponent(f.name) + '" download>' + esc(txt.btnDownload) + '</a>';
+    return '<tr><td class="mono">' + esc(f.name) + '</td><td class="mono">' + esc(f.size_kb) + ' ' + esc(txt.kbUnit) + '</td><td>' + viewBtn + dlBtn + '</td></tr>';
+  }}).join('') : '<tr><td colspan="3" class="muted">' + esc(txt.noFiles) + '</td></tr>';
 
   document.getElementById('reports-body').innerHTML = renderFiles(s.reports || [], 'reports');
   document.getElementById('captures-body').innerHTML = renderFiles(s.captures || [], 'captures');
@@ -940,7 +1141,7 @@ function renderAll() {{
   const caps = (s.captures || []).filter(c => c.name.endsWith('.cap') || c.name.endsWith('.pcapng'));
   capSel.innerHTML = caps.length
     ? caps.map(c => '<option value="' + esc(c.name) + '">' + esc(c.name) + '</option>').join('')
-    : '<option value="">Нет .cap файлов в captures/</option>';
+    : '<option value="">' + esc(txt.noCapsOpt) + '</option>';
   if (prevCap && caps.some(c => c.name === prevCap)) capSel.value = prevCap;
 }}
 
@@ -1047,16 +1248,17 @@ class _DashboardHandler(BaseHTTPRequestHandler):
         self.send_error(HTTPStatus.NOT_FOUND)
 
     def do_POST(self) -> None:
+        cfg = load_config()
+        lang = normalize_language(str(cfg.get("language", "ru")))
         if self.api_token and self.headers.get("X-V1Wifi-Token", "") != self.api_token:
-            self._send_json({"error": "Неверный токен сессии"}, HTTPStatus.FORBIDDEN)
+            self._send_json({"error": pick("Неверный токен сессии", "Invalid session token", lang=lang)}, HTTPStatus.FORBIDDEN)
             return
 
         path = urlparse(self.path).path
         data = self._read_json_body()
-        cfg = load_config()
 
         if not _ACTION_LOCK.acquire(blocking=False):
-            self._send_json({"error": "Другая операция уже выполняется"}, HTTPStatus.CONFLICT)
+            self._send_json({"error": pick("Другая операция уже выполняется", "Another operation is already running", lang=lang)}, HTTPStatus.CONFLICT)
             return
 
         try:
@@ -1070,23 +1272,24 @@ class _DashboardHandler(BaseHTTPRequestHandler):
 
     def _dispatch_post(self, path: str, data: dict[str, Any], cfg: dict[str, Any]) -> str:
         global _LAST_SCAN_CACHE, _LAST_CHANNELS_CACHE
+        lang = normalize_language(str(cfg.get("language", "ru")))
 
         if path == "/api/monitor":
             action = str(data.get("action", "toggle"))
             iface = str(data.get("iface", "")).strip()
             if iface and not is_valid_iface_name(iface):
-                raise ValueError("Некорректное имя интерфейса")
+                raise ValueError(pick("Некорректное имя интерфейса", "Invalid interface name", lang=lang))
             if action == "kill":
                 run_bash("monitor", "3", quiet=True)
-                return "Мешающие сетевые процессы остановлены."
+                return pick("Мешающие сетевые процессы остановлены.", "Conflicting network processes stopped.", lang=lang)
             if action == "on":
                 res = set_monitor_mode(enable=True, iface_name=iface or None, config=cfg)
-                return f"Режим monitor включён: {res}"
+                return pick(f"Режим monitor включён: {res}", f"Monitor mode enabled: {res}", lang=lang)
             if action == "off":
                 res = set_monitor_mode(enable=False, iface_name=iface or None, config=cfg)
-                return f"Режим managed включён: {res}"
+                return pick(f"Режим managed включён: {res}", f"Managed mode enabled: {res}", lang=lang)
             res = toggle_monitor_mode(iface_name=iface or None, config=cfg)
-            return f"Режим переключён: {res}"
+            return pick(f"Режим переключён: {res}", f"Mode toggled: {res}", lang=lang)
 
         if path in {"/api/scan", "/api/channels", "/api/audit"}:
             band = str(data.get("band", cfg.get("scan_band", "bg"))).lower()
@@ -1095,7 +1298,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             duration = max(3, min(30, int(data.get("duration", cfg.get("quick_scan_seconds", 10)))))
             iface = ensure_monitor_interface(cfg)
             if not iface:
-                raise ValueError("Не найден Wi-Fi адаптер для режима monitor")
+                raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
 
             nets = scan_wifi_networks(iface, duration_sec=duration, band=band)
             _LAST_SCAN_CACHE = [
@@ -1112,7 +1315,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             ]
 
             if path == "/api/scan":
-                return f"Найдено сетей: {len(nets)} (диапазон {band})"
+                return pick(f"Найдено сетей: {len(nets)} (диапазон {band})", f"Networks found: {len(nets)} (band {band})", lang=lang)
 
             if path == "/api/channels":
                 from v1wifi.channels import analyze_channel_load, recommend_channels
@@ -1124,13 +1327,17 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                     "best_24": best_24,
                     "best_5": best_5,
                 }
-                return f"Проанализировано каналов: {len(stats)}"
+                return pick(f"Проанализировано каналов: {len(stats)}", f"Channels analyzed: {len(stats)}", lang=lang)
 
             from v1wifi.audit import build_audit_entries, export_audit_reports
 
             entries = build_audit_entries(nets)
             export_audit_reports(entries, str(cfg.get("reports_dir", "reports")))
-            return f"Аудит завершён ({len(entries)} сетей), отчёты JSON/MD/HTML обновлены."
+            return pick(
+                f"Аудит завершён ({len(entries)} сетей), отчёты JSON/MD/HTML обновлены.",
+                f"Audit finished ({len(entries)} networks), JSON/MD/HTML reports updated.",
+                lang=lang,
+            )
 
         if path == "/api/wps":
             from v1wifi.wps import WpsTarget, run_pixie_check
@@ -1138,10 +1345,10 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             bssid = str(data.get("bssid", "")).strip().upper()
             channel = str(data.get("channel", "")).strip()
             if not is_valid_mac(bssid) or not is_valid_channel(channel):
-                raise ValueError("Некорректные BSSID или канал для проверки WPS")
+                raise ValueError(pick("Некорректные BSSID или канал для проверки WPS", "Invalid BSSID or channel for WPS check", lang=lang))
             iface = ensure_monitor_interface(cfg)
             if not iface:
-                raise ValueError("Не найден Wi-Fi адаптер для режима monitor")
+                raise ValueError(pick("Не найден Wi-Fi адаптер для режима monitor", "No Wi-Fi adapter found for monitor mode", lang=lang))
             timeout_sec = int(cfg.get("pixie_timeout_seconds", 45))
             tool = str(cfg.get("pixie_tool", "auto"))
             res = run_pixie_check(iface, WpsTarget(bssid, channel, 0, "?", False, bssid), timeout_sec, tool)
@@ -1153,7 +1360,7 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             raw_file = str(data.get("file", "")).strip()
             cap_path = _safe_resolve(self.captures_dir, raw_file)
             if cap_path is None:
-                raise ValueError("Файл захвата не выбран или не найден в captures/")
+                raise ValueError(pick("Файл захвата не выбран или не найден в captures/", "Capture file not selected or not found in captures/", lang=lang))
             _, _, msg = clean_handshake_file(cap_path)
             return msg
 
@@ -1164,12 +1371,12 @@ class _DashboardHandler(BaseHTTPRequestHandler):
             raw_wl = str(data.get("wordlist", "")).strip()
             cap_path = _safe_resolve(self.captures_dir, raw_file)
             if cap_path is None:
-                raise ValueError("Файл захвата не выбран или не найден в captures/")
+                raise ValueError(pick("Файл захвата не выбран или не найден в captures/", "Capture file not selected or not found in captures/", lang=lang))
             if not raw_wl:
-                raise ValueError("Укажите путь к словарю паролей")
+                raise ValueError(pick("Укажите путь к словарю паролей", "Specify path to password wordlist", lang=lang))
             wl_path = Path(raw_wl).expanduser()
             if not wl_path.is_file():
-                raise ValueError(f"Словарь не найден: {wl_path}")
+                raise ValueError(pick(f"Словарь не найден: {wl_path}", f"Wordlist not found: {wl_path}", lang=lang))
             _, _, msg = audit_handshake_with_wordlist(cap_path, wl_path)
             return msg
 
@@ -1180,17 +1387,22 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 cfg["ui_theme"] = t_key
                 updated_keys.append(f"ui_theme={t_key}")
             if "language" in data:
-                lang = str(data.get("language", "")).strip().lower()
-                if lang not in SUPPORTED_LANGUAGES:
-                    raise ValueError("Поддерживаются только языки ru или en")
-                cfg["language"] = lang
-                updated_keys.append(f"language={lang}")
+                req_lang = str(data.get("language", "")).strip().lower()
+                if req_lang not in SUPPORTED_LANGUAGES:
+                    raise ValueError(pick("Поддерживаются только языки ru или en", "Only 'ru' or 'en' languages supported", lang=lang))
+                cfg["language"] = req_lang
+                lang = req_lang
+                updated_keys.append(f"language={req_lang}")
             if not updated_keys:
-                raise ValueError("Нет параметров для сохранения")
+                raise ValueError(pick("Нет параметров для сохранения", "No parameters to save", lang=lang))
             save_config(cfg)
-            return f"Настройки сохранены: {', '.join(updated_keys)}"
+            return pick(
+                f"Настройки сохранены: {', '.join(updated_keys)}",
+                f"Settings saved: {', '.join(updated_keys)}",
+                lang=lang,
+            )
 
-        raise ValueError("Неизвестный API endpoint")
+        raise ValueError(pick("Неизвестный API endpoint", "Unknown API endpoint", lang=lang))
 
 
 def serve_and_open_dashboard(block: bool = True, preferred_port: int = 8765) -> str:
@@ -1211,15 +1423,27 @@ def serve_and_open_dashboard(block: bool = True, preferred_port: int = 8765) -> 
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
 
-    print(f"[+] V1Wifi-UI запущен в браузере: {url}")
-    print("[!] НЕ нажимайте Ctrl+C или Enter, пока работаете на сайте — иначе сервер остановится.")
+    print(pick(
+        f"[+] V1Wifi-UI запущен в браузере: {url}",
+        f"[+] V1Wifi-UI launched in browser: {url}",
+    ))
+    print(pick(
+        "[!] НЕ нажимайте Ctrl+C или Enter, пока работаете на сайте — иначе сервер остановится.",
+        "[!] Do NOT press Ctrl+C or Enter while using the web UI — otherwise the server stops.",
+    ))
     opened = open_url_in_browser(url)
     if not opened:
-        print(f"[*] Откройте эту ссылку вручную в браузере: {url}")
+        print(pick(
+            f"[*] Откройте эту ссылку вручную в браузере: {url}",
+            f"[*] Open this URL manually in your browser: {url}",
+        ))
 
     if block:
         try:
-            input("[*] Нажмите Enter, когда закончите работу в браузере, чтобы остановить сервер...")
+            input(pick(
+                "[*] Нажмите Enter, когда закончите работу в браузере, чтобы остановить сервер...",
+                "[*] Press Enter when finished in browser to stop the server...",
+            ))
         except (KeyboardInterrupt, EOFError):
             print()
         finally:

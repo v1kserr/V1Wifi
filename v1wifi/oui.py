@@ -6,6 +6,8 @@ import re
 from functools import lru_cache
 from pathlib import Path
 
+from v1wifi.i18n import pick
+
 # Пути к системным базам OUI в порядке приоритета (быстрые компактные файлы — первыми)
 OUI_CANDIDATE_PATHS: tuple[Path, ...] = (
     Path("/usr/share/nmap/nmap-mac-prefixes"),
@@ -45,6 +47,14 @@ BUILTIN_OUI: dict[str, str] = {
     "001B63": "Apple",
     "000C29": "VMware",
     "080027": "VirtualBox",
+    "34E6AD": "Intel",
+    "8C8CAA": "Intel",
+    "24DF6A": "Samsung",
+    "CC07AB": "Samsung",
+    "D83ADD": "Raspberry Pi",
+    "240AC4": "Espressif",
+    "641666": "Nest",
+    "D4CA6D": "MikroTik",
 }
 
 OUI_BASE16_RE = re.compile(r"^([0-9A-Fa-f]{6})\s+\(base 16\)\s+(.+)$")
@@ -123,3 +133,49 @@ def lookup_vendor(mac: str, max_len: int = 20) -> str:
     if is_locally_administered_mac(mac):
         return "Random/Local MAC"
     return "Unknown"
+
+
+def classify_device_type(
+    mac: str,
+    vendor: str = "",
+    hostname: str = "",
+    ip: str = "",
+    is_gateway: bool = False,
+) -> str:
+    """Определяет предполагаемый тип/роль устройства по MAC, вендору, hostname и IP."""
+    v = (vendor or lookup_vendor(mac, max_len=32)).lower()
+    h = (hostname or "").lower()
+
+    if is_gateway:
+        return pick("Роутер / Шлюз", "Router / Gateway")
+
+    if any(k in h for k in ("iphone", "ipad", "ipod")):
+        return pick("Смартфон Apple", "Apple Mobile")
+    if any(k in h for k in ("macbook", "imac", "macmini", "mac-studio")):
+        return pick("Компьютер Mac", "Apple Mac")
+    if any(k in h for k in ("android", "galaxy", "redmi", "poco", "xiaomi", "pixel", "oneplus")):
+        return pick("Смартфон Android", "Android Phone")
+    if any(k in h for k in ("bravia", "tizen", "webos", "smarttv", "appletv", "chromecast")):
+        return "Smart TV / Media"
+    if any(k in h for k in ("printer", "epson", "canon", "brother", "hp-print", "laserjet")):
+        return pick("Принтер", "Printer")
+
+    router_vendors = ("keenetic", "tp-link", "mikrotik", "ubiquiti", "zyxel", "tenda", "d-link", "netgear", "cisco", "ayecom")
+    if any(rv in v for rv in router_vendors) or ip.endswith(".1") or ip.endswith(".254"):
+        return pick("Сетевое устр. / AP", "Router / AP")
+
+    if "apple" in v:
+        return pick("Устройство Apple", "Apple Device")
+    if any(mv in v for mv in ("samsung", "xiaomi", "huawei", "oneplus", "google", "realme", "oppo", "vivo", "motorola")):
+        return pick("Смартфон / Планшет", "Phone / Tablet")
+    if any(iv in v for iv in ("raspberry", "espressif", "tuya", "shelly", "sonoff", "nest", "hikvision", "dahua")):
+        return pick("IoT / Умный дом", "IoT / Smart Home")
+    if any(vm in v for vm in ("vmware", "virtualbox", "qemu", "hyper-v")):
+        return pick("Виртуальная машина", "Virtual Machine")
+    if any(pc in v for pc in ("intel", "dell", "lenovo", "hp", "hewlett", "asustek", "asus", "acer", "msi", "realtek", "gigabyte")):
+        return pick("ПК / Ноутбук", "PC / Laptop")
+
+    if is_locally_administered_mac(mac) or "random/local" in v:
+        return pick("Смартфон (Random MAC)", "Mobile (Random MAC)")
+
+    return pick("Устройство сети", "Network Device")

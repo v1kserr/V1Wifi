@@ -215,27 +215,27 @@ install_pkg_group() {
     case "$mgr:$group" in
         pacman:core)   pkgs=(python aircrack-ng iw rfkill wireless_tools) ;;
         pacman:wps)    pkgs=(reaver pixiewps bully) ;;
-        pacman:extra)  pkgs=(macchanger hcxtools wireshark-cli libnotify) ;;
+        pacman:extra)  pkgs=(macchanger hcxtools wireshark-cli libnotify nmap arp-scan netdiscover) ;;
 
         apt:core)      pkgs=(python3 python3-venv python3-pip aircrack-ng iw rfkill wireless-tools) ;;
         apt:wps)       pkgs=(reaver pixiewps bully) ;;
-        apt:extra)     pkgs=(macchanger hcxdumptool hcxtools tshark libnotify-bin) ;;
+        apt:extra)     pkgs=(macchanger hcxdumptool hcxtools tshark libnotify-bin nmap arp-scan netdiscover) ;;
 
         dnf:core)      pkgs=(python3 aircrack-ng iw rfkill wireless-tools) ;;
         dnf:wps)       pkgs=(reaver pixiewps bully) ;;
-        dnf:extra)     pkgs=(macchanger hcxtools wireshark-cli libnotify) ;;
+        dnf:extra)     pkgs=(macchanger hcxtools wireshark-cli libnotify nmap arp-scan netdiscover) ;;
 
         zypper:core)   pkgs=(python3 python3-pip aircrack-ng iw rfkill wireless-tools) ;;
         zypper:wps)    pkgs=(reaver pixiewps) ;;
-        zypper:extra)  pkgs=(macchanger hcxtools wireshark libnotify-tools) ;;
+        zypper:extra)  pkgs=(macchanger hcxtools wireshark libnotify-tools nmap arp-scan) ;;
 
         xbps:core)     pkgs=(python3 aircrack-ng iw rfkill wireless_tools) ;;
         xbps:wps)      pkgs=(reaver pixiewps) ;;
-        xbps:extra)    pkgs=(macchanger hcxtools libnotify) ;;
+        xbps:extra)    pkgs=(macchanger hcxtools libnotify nmap arp-scan netdiscover) ;;
 
         apk:core)      pkgs=(python3 py3-pip bash aircrack-ng iw rfkill iproute2 wireless-tools) ;;
         apk:wps)       pkgs=(reaver pixiewps) ;;
-        apk:extra)     pkgs=(macchanger libnotify) ;;
+        apk:extra)     pkgs=(macchanger libnotify nmap arp-scan) ;;
 
         emerge:core)   pkgs=(dev-lang/python net-wireless/aircrack-ng net-wireless/iw net-wireless/rfkill) ;;
         emerge:wps)    pkgs=(net-wireless/reaver net-wireless/pixiewps) ;;

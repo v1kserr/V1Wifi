@@ -66,45 +66,45 @@ def evaluate_network_security(
     findings: list[str] = []
     recs: list[str] = []
     risk = "LOW"
-    pmf_note = "Не требуется/опц. (802.11w)"
+    pmf_note = pick("Не требуется/опц. (802.11w)", "Optional / N/A (802.11w)")
 
     if "OPN" in enc_raw or not net.privacy.strip():
         risk = "CRITICAL"
-        findings.append("Сеть без шифрования (Open)")
-        recs.append("Включите шифрование WPA2-PSK (AES/CCMP) или WPA3-SAE")
+        findings.append(pick("Сеть без шифрования (Open)", "Unencrypted network (Open)"))
+        recs.append(pick("Включите шифрование WPA2-PSK (AES/CCMP) или WPA3-SAE", "Enable WPA2-PSK (AES/CCMP) or WPA3-SAE encryption"))
     elif "WEP" in enc_raw:
         risk = "CRITICAL"
-        findings.append("Устаревший и взламываемый протокол WEP")
-        recs.append("Срочно перейдите с WEP на WPA2/WPA3-AES")
+        findings.append(pick("Устаревший и взламываемый протокол WEP", "Deprecated & broken WEP protocol"))
+        recs.append(pick("Срочно перейдите с WEP на WPA2/WPA3-AES", "Immediately upgrade from WEP to WPA2/WPA3-AES"))
     elif "SAE" in enc_raw or "WPA3" in enc_raw:
         risk = "OK"
-        pmf_note = "Защищён (PMF 802.11w)"
-        findings.append("Современный стандарт WPA3 / SAE (PMF обязателен)")
+        pmf_note = pick("Защищён (PMF 802.11w)", "Protected (PMF 802.11w)")
+        findings.append(pick("Современный стандарт WPA3 / SAE (PMF обязателен)", "Modern WPA3 / SAE standard (PMF required)"))
     elif "TKIP" in enc_raw or ("WPA" in enc_raw and "WPA2" not in enc_raw):
         risk = "MEDIUM"
-        findings.append("Устаревший режим WPA/TKIP")
-        recs.append("Переключите роутер на чистый WPA2-CCMP (AES) или WPA3")
+        findings.append(pick("Устаревший режим WPA/TKIP", "Legacy WPA/TKIP mode"))
+        recs.append(pick("Переключите роутер на чистый WPA2-CCMP (AES) или WPA3", "Switch router to pure WPA2-CCMP (AES) or WPA3"))
     else:
         risk = "LOW"
         findings.append("WPA2-AES (CCMP)")
-        recs.append("При поддержке роутером включите PMF (802.11w) / WPA3")
+        recs.append(pick("При поддержке роутером включите PMF (802.11w) / WPA3", "If supported by router, enable PMF (802.11w) / WPA3"))
 
     if wps_target is None:
-        wps_status = "Не проверен / Выкл"
+        wps_status = pick("Не проверен / Выкл", "Not checked / Off")
     elif wps_target.locked:
         wps_status = f"WPS {wps_target.wps_version} (Locked)"
-        findings.append("WPS включён, но заблокирован (Locked)")
+        findings.append(pick("WPS включён, но заблокирован (Locked)", "WPS enabled, currently locked"))
     else:
-        wps_status = f"WPS {wps_target.wps_version} (Открыт)"
-        findings.append("WPS активен и не заблокирован (риск Pixie Dust / PIN)")
-        recs.append("Отключите WPS в веб-интерфейсе роутера")
+        wps_status = f"WPS {wps_target.wps_version} ({pick('Открыт', 'Open')})"
+        findings.append(pick("WPS активен и не заблокирован (риск Pixie Dust / PIN)", "WPS active & unlocked (Pixie Dust / PIN risk)"))
+        recs.append(pick("Отключите WPS в веб-интерфейсе роутера", "Disable WPS in router admin panel"))
         if risk in {"LOW", "OK"}:
             risk = "HIGH"
 
-    if net.essid == "<скрытая сеть>":
-        findings.append("Скрытый ESSID (не защищает от обнаружения)")
+    if net.essid in {"<скрытая сеть>", "<hidden>"}:
+        findings.append(pick("Скрытый ESSID (не защищает от обнаружения)", "Hidden ESSID (does not prevent discovery)"))
 
-    recommendation = "; ".join(dict.fromkeys(recs)) if recs else "Конфигурация соответствует рекомендациям."
+    recommendation = "; ".join(dict.fromkeys(recs)) if recs else pick("Конфигурация соответствует рекомендациям.", "Configuration meets security best practices.")
     return NetworkAuditEntry(
         bssid=net.bssid,
         essid=net.essid,
@@ -133,13 +133,16 @@ def build_audit_entries(
 def render_markdown_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
     """Генерирует отчёт аудита безопасности в формате Markdown."""
     lines = [
-        "# Отчёт аудита безопасности Wi-Fi (V1Wifi)",
+        pick("# Отчёт аудита безопасности Wi-Fi (V1Wifi)", "# Wi-Fi Security Audit Report (V1Wifi)"),
         "",
-        f"- **Дата:** {generated_at}",
-        f"- **Проверено сетей:** {len(entries)}",
-        f"- **С высоким/критическим риском:** {sum(1 for e in entries if e.risk in {'CRITICAL', 'HIGH'})}",
+        f"- **{pick('Дата:', 'Date:')}** {generated_at}",
+        f"- **{pick('Проверено сетей:', 'Networks audited:')}** {len(entries)}",
+        f"- **{pick('С высоким/критическим риском:', 'High / Critical risk:')}** {sum(1 for e in entries if e.risk in {'CRITICAL', 'HIGH'})}",
         "",
-        "| Риск | ESSID | BSSID | Вендор | CH | Шифрование | WPS | Рекомендация |",
+        pick(
+            "| Риск | ESSID | BSSID | Вендор | CH | Шифрование | WPS | Рекомендация |",
+            "| Risk | ESSID | BSSID | Vendor | CH | Encryption | WPS | Recommendation |",
+        ),
         "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     for e in entries:
@@ -153,7 +156,9 @@ def render_markdown_report(entries: list[NetworkAuditEntry], generated_at: str) 
 
 def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
     """Генерирует автономный HTML-отчёт аудита безопасности в выбранной теме (config.json)."""
-    t = get_theme_tokens(str(load_config().get("ui_theme", "winter_concrete")))
+    cfg = load_config()
+    t = get_theme_tokens(str(cfg.get("ui_theme", "winter_concrete")))
+    html_lang = "en" if str(cfg.get("language", "ru")).lower() == "en" else "ru"
     risk_styles = {
         "CRITICAL": ("rgba(252,165,165,0.35)", "#fca5a5"),
         "HIGH": ("rgba(252,165,165,0.35)", "#fca5a5"),
@@ -178,11 +183,22 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
         )
 
     high_count = sum(1 for e in entries if e.risk in {"CRITICAL", "HIGH"})
+    page_title = pick("v1wifi // Отчёт аудита безопасности", "v1wifi // Security Audit Report", lang=html_lang)
+    h1_txt = pick("Отчёт аудита безопасности 802.11", "802.11 Security Audit Report", lang=html_lang)
+    gen_lbl = pick("Сформирован:", "Generated at:", lang=html_lang)
+    card_total_lbl = pick("Проверено сетей", "Networks audited", lang=html_lang)
+    card_high_lbl = pick("Высокий / Критический риск", "High / Critical risk", lang=html_lang)
+    th_row = (
+        f"<tr><th>{pick('Риск', 'Risk', lang=html_lang)}</th><th>ESSID</th><th>BSSID</th>"
+        f"<th>{pick('Вендор', 'Vendor', lang=html_lang)}</th><th>CH</th>"
+        f"<th>{pick('Шифрование', 'Encryption', lang=html_lang)}</th><th>WPS</th>"
+        f"<th>{pick('Рекомендации', 'Recommendations', lang=html_lang)}</th></tr>"
+    )
     return f"""<!DOCTYPE html>
-<html lang="ru">
+<html lang="{html_lang}">
 <head>
 <meta charset="utf-8">
-<title>v1wifi // Отчёт аудита безопасности</title>
+<title>{page_title}</title>
 <style>
   body {{ font-family: Inter, system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 50% 0%, {t['bg_radial']} 0%, {t['bg']} 65%); color: {t['text']}; margin: 0; padding: 28px; }}
   .wrap {{ max-width: 1200px; margin: 0 auto; }}
@@ -205,16 +221,16 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
 <body>
 <div class="wrap">
   <div class="micro mono">V1WIFI // {html.escape(t['tag'])} · SECURITY AUDIT</div>
-  <h1>Отчёт аудита безопасности 802.11</h1>
-  <div class="meta mono">Сформирован: {html.escape(generated_at)}</div>
+  <h1>{h1_txt}</h1>
+  <div class="meta mono">{gen_lbl} {html.escape(generated_at)}</div>
   <div class="cards">
-    <div class="card"><span>Проверено сетей</span><strong class="mono">{len(entries)}</strong></div>
-    <div class="card"><span>Высокий / Критический риск</span><strong class="mono">{high_count}</strong></div>
+    <div class="card"><span>{card_total_lbl}</span><strong class="mono">{len(entries)}</strong></div>
+    <div class="card"><span>{card_high_lbl}</span><strong class="mono">{high_count}</strong></div>
   </div>
   <div class="panel">
     <table>
       <thead>
-        <tr><th>Риск</th><th>ESSID</th><th>BSSID</th><th>Вендор</th><th>CH</th><th>Шифрование</th><th>WPS</th><th>Рекомендации</th></tr>
+        {th_row}
       </thead>
       <tbody>
         {''.join(rows_html)}

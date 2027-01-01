@@ -12,6 +12,7 @@ from pathlib import Path
 
 from v1wifi import __version__
 from v1wifi.core import PROJECT_ROOT, load_config
+from v1wifi.i18n import pick
 
 GITHUB_REPO = "v1kserr/V1Wifi"
 RELEASES_API_URL = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
@@ -104,7 +105,7 @@ def check_for_updates(timeout_sec: float = 2.0, force: bool = False) -> UpdateSt
             source="disabled",
             release_url=RELEASES_PAGE_URL,
             checked_ok=False,
-            message="автопроверка отключена",
+            message=pick("автопроверка отключена", "auto-check disabled"),
         )
 
     if not force:
@@ -147,14 +148,17 @@ def check_for_updates(timeout_sec: float = 2.0, force: bool = False) -> UpdateSt
             source="offline",
             release_url=RELEASES_PAGE_URL,
             checked_ok=False,
-            message="нет сети / GitHub недоступен",
+            message=pick("нет сети / GitHub недоступен", "offline / GitHub unreachable"),
         )
 
     is_newer = parse_semver(latest_ver) > parse_semver(__version__)
     msg = (
-        f"доступна v{latest_ver} (обновить: sudo ./update.sh)"
+        pick(
+            f"доступна v{latest_ver} (обновить: sudo ./update.sh)",
+            f"v{latest_ver} available (update: sudo ./update.sh)",
+        )
         if is_newer
-        else f"актуальная версия v{__version__}"
+        else pick(f"актуальная версия v{__version__}", f"up to date (v{__version__})")
     )
     status = UpdateStatus(
         current_version=__version__,

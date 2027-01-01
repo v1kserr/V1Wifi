@@ -10,7 +10,7 @@ from v1wifi.core import (
     prompt_with_default,
     save_config,
 )
-from v1wifi.i18n import SUPPORTED_LANGUAGES, normalize_language
+from v1wifi.i18n import SUPPORTED_LANGUAGES, normalize_language, pick
 from v1wifi.themes import THEMES, normalize_theme
 from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, WHITE, YELLOW, print_box, style
 
@@ -80,27 +80,27 @@ def main() -> None:
         elif kind == "lang":
             current_lang = normalize_language(str(cfg.get("language", "ru")))
             next_lang = "en" if current_lang == "ru" else "ru"
-            print(f"Доступные языки / Languages: {', '.join(SUPPORTED_LANGUAGES)}")
+            print(f"{pick('Доступные языки', 'Available languages', lang=lang)}: {', '.join(SUPPORTED_LANGUAGES)}")
             picked = prompt_with_default(label, next_lang).lower()
             if picked not in SUPPORTED_LANGUAGES:
-                print("[!] Допустимо только ru или en.")
+                print(pick("[!] Допустимо только ru или en.", "[!] Only 'ru' or 'en' allowed.", lang=lang))
                 continue
             cfg[key] = picked
         elif kind == "theme":
             theme_keys = list(THEMES.keys())
-            print("\nТемы / Themes:")
+            print(pick("\nТемы оформления:", "\nThemes:", lang=lang))
             for t_idx, t_key in enumerate(theme_keys, start=1):
                 print(f"  [{t_idx}] {THEMES[t_key]['name']} ({t_key})")
-            t_raw = input("Выберите номер темы (1-3): ").strip()
+            t_raw = input(pick(f"Выберите номер темы (1-{len(theme_keys)}): ", f"Select theme number (1-{len(theme_keys)}): ", lang=lang)).strip()
             t_idx_val = parse_int_in_range(t_raw, 1, len(theme_keys))
             if t_idx_val is None:
-                print("[!] Неверный номер темы.")
+                print(pick("[!] Неверный номер темы.", "[!] Invalid theme number.", lang=lang))
                 continue
             cfg[key] = theme_keys[t_idx_val - 1]
         elif kind == "band":
             val = prompt_with_default(label, str(cfg.get(key, "bg"))).lower()
             if val not in {"bg", "a", "abg"}:
-                print("[!] Допустимы только bg, a или abg.")
+                print(pick("[!] Допустимы только bg, a или abg.", "[!] Only 'bg', 'a', or 'abg' allowed.", lang=lang))
                 continue
             cfg[key] = val
         elif kind == "int":
@@ -108,24 +108,27 @@ def main() -> None:
             val = prompt_with_default(label, str(cfg.get(key, min_v)))
             parsed = parse_int_in_range(val, min_v, max_v)
             if parsed is None:
-                print(f"[!] Укажите целое число от {min_v} до {max_v}.")
+                print(pick(f"[!] Укажите целое число от {min_v} до {max_v}.", f"[!] Enter an integer between {min_v} and {max_v}.", lang=lang))
                 continue
             cfg[key] = parsed
         elif kind == "channel":
-            val = input(f"{label} (Enter = очистить): ").strip()
+            clear_hint = pick("Enter = очистить", "Enter = clear", lang=lang)
+            val = input(f"{label} ({clear_hint}): ").strip()
             if val and not is_valid_channel(val):
-                print("[!] Некорректный номер канала.")
+                print(pick("[!] Некорректный номер канала.", "[!] Invalid channel number.", lang=lang))
                 continue
             cfg[key] = val
         else:
-            val = input(f"{label} (Enter = очистить): ").strip()
+            clear_hint = pick("Enter = очистить", "Enter = clear", lang=lang)
+            val = input(f"{label} ({clear_hint}): ").strip()
             if val and not is_valid_iface_name(val):
-                print("[!] Некорректное имя интерфейса.")
+                print(pick("[!] Некорректное имя интерфейса.", "[!] Invalid interface name.", lang=lang))
                 continue
             cfg[key] = val
 
         if save_config(cfg):
-            print(style(f"[+] Сохранено / Saved: {key} = {cfg[key]}", GREEN))
+            saved_lang = normalize_language(str(cfg.get("language", lang)))
+            print(style(f"[+] {pick('Сохранено', 'Saved', lang=saved_lang)}: {key} = {cfg[key]}", GREEN))
 
 
 if __name__ == "__main__":

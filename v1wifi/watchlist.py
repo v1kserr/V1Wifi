@@ -73,7 +73,7 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
     essid_to_bssids: dict[str, set[str]] = {}
     for bssid, info in known_aps.items():
         essid = info.get("essid", "")
-        if essid and essid != "<скрытая сеть>":
+        if essid and essid not in {"<скрытая сеть>", "<hidden>"}:
             essid_to_bssids.setdefault(essid, set()).add(bssid)
 
     for net in current_networks:
@@ -87,18 +87,21 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
                     WatchlistAlert(
                         severity="HIGH",
                         kind="EVIL_TWIN",
-                        message=(
-                            f"Возможный Rogue AP / Evil Twin! ESSID '{net.essid}' появился с новым "
-                            f"BSSID {net.bssid} ({vendor}, CH {net.channel}, {enc})"
+                        message=pick(
+                            f"Возможный Rogue AP / Evil Twin! ESSID '{net.essid}' появился с новым BSSID {net.bssid} ({vendor}, CH {net.channel}, {enc})",
+                            f"Possible Rogue AP / Evil Twin! ESSID '{net.essid}' appeared with new BSSID {net.bssid} ({vendor}, CH {net.channel}, {enc})",
                         ),
                     )
                 )
-            elif net.essid == "<скрытая сеть>":
+            elif net.essid in {"<скрытая сеть>", "<hidden>"}:
                 alerts.append(
                     WatchlistAlert(
                         severity="INFO",
                         kind="HIDDEN_AP",
-                        message=f"Новая скрытая сеть: {net.bssid} ({vendor}, CH {net.channel}, PWR {net.power})",
+                        message=pick(
+                            f"Новая скрытая сеть: {net.bssid} ({vendor}, CH {net.channel}, PWR {net.power})",
+                            f"New hidden network: {net.bssid} ({vendor}, CH {net.channel}, PWR {net.power})",
+                        ),
                     )
                 )
             else:
@@ -106,7 +109,10 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
                     WatchlistAlert(
                         severity="INFO",
                         kind="NEW_AP",
-                        message=f"Новая точка доступа: '{net.essid}' ({net.bssid}, {vendor}, CH {net.channel}, {enc})",
+                        message=pick(
+                            f"Новая точка доступа: '{net.essid}' ({net.bssid}, {vendor}, CH {net.channel}, {enc})",
+                            f"New access point: '{net.essid}' ({net.bssid}, {vendor}, CH {net.channel}, {enc})",
+                        ),
                     )
                 )
         else:
@@ -116,7 +122,10 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
                     WatchlistAlert(
                         severity="HIGH",
                         kind="ENC_CHANGED",
-                        message=f"Изменилось шифрование {net.essid} ({net.bssid}): {prev.get('encryption')} -> {enc}",
+                        message=pick(
+                            f"Изменилось шифрование {net.essid} ({net.bssid}): {prev.get('encryption')} -> {enc}",
+                            f"Encryption changed on {net.essid} ({net.bssid}): {prev.get('encryption')} -> {enc}",
+                        ),
                     )
                 )
 
@@ -127,7 +136,10 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
                     WatchlistAlert(
                         severity="WARN",
                         kind="NEW_CLIENT",
-                        message=f"Новый клиент {client.mac} ({c_vendor}) подключён к {net.essid} ({net.bssid})",
+                        message=pick(
+                            f"Новый клиент {client.mac} ({c_vendor}) подключён к {net.essid} ({net.bssid})",
+                            f"New client {client.mac} ({c_vendor}) connected to {net.essid} ({net.bssid})",
+                        ),
                     )
                 )
 

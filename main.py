@@ -18,7 +18,7 @@ from v1wifi.core import (
     set_monitor_mode,
     toggle_monitor_mode,
 )
-from v1wifi.i18n import normalize_language, tr
+from v1wifi.i18n import normalize_language, pick, tr
 from v1wifi.themes import THEMES, normalize_theme
 from v1wifi.ui import (
     BLUE,
@@ -59,8 +59,9 @@ MENU_ITEMS: tuple[tuple[str, str, str, str], ...] = (
     ("8", "m_8_title", "m_8_sub", "v1wifi.audit"),
     ("9", "m_9_title", "m_9_sub", "v1wifi.watchlist"),
     ("10", "m_10_title", "m_10_sub", "v1wifi.diagnostics"),
-    ("11", "m_11_title", "m_11_sub", "v1wifi.web_report"),
-    ("12", "m_12_title", "m_12_sub", "v1wifi.settings"),
+    ("11", "m_11_title", "m_11_sub", "v1wifi.lan_scan"),
+    ("12", "m_12_title", "m_12_sub", "v1wifi.web_report"),
+    ("13", "m_13_title", "m_13_sub", "v1wifi.settings"),
 )
 
 
@@ -179,6 +180,7 @@ def _parse_cli_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wps-auto", action="store_true", help="Run WPS / Pixie Dust module")
     parser.add_argument("--channels", action="store_true", help="Run channel load analyzer")
     parser.add_argument("--audit", action="store_true", help="Run security audit (HTML/MD/JSON)")
+    parser.add_argument("--lan-scan", action="store_true", help="Discover LAN devices via ARP (nmap/arp-scan/netdiscover)")
     parser.add_argument("--web", "--ui", dest="web", action="store_true", help="Launch V1Wifi-UI in browser")
     parser.add_argument("--settings", action="store_true", help="Open settings menu (language, UI theme, config)")
     parser.add_argument("--update-check", action="store_true", help="Check latest release on GitHub")
@@ -228,6 +230,12 @@ def _handle_cli_args(args: argparse.Namespace) -> int | None:
         restore_managed_interfaces(interactive=sys.stdin.isatty())
         return 0
 
+    if args.lan_scan:
+        from v1wifi.lan_scan import main as lan_scan_main
+
+        lan_scan_main()
+        return 0
+
     if args.web:
         from v1wifi.web_report import serve_and_open_dashboard
 
@@ -243,11 +251,11 @@ def _handle_cli_args(args: argparse.Namespace) -> int | None:
 
     if args.update_check:
         upd = check_for_updates(timeout_sec=3.0, force=True)
-        print(f"Текущая версия: v{upd.current_version}")
-        print(f"Последняя версия: v{upd.latest_version} ({upd.source})")
-        print(f"Статус: {upd.message}")
+        print(f"{pick('Текущая версия', 'Current version')}: v{upd.current_version}")
+        print(f"{pick('Последняя версия', 'Latest version')}: v{upd.latest_version} ({upd.source})")
+        print(f"{pick('Статус', 'Status')}: {upd.message}")
         if upd.update_available:
-            print(f"Релиз: {upd.release_url}")
+            print(f"{pick('Релиз', 'Release')}: {upd.release_url}")
         return 0
 
     return None

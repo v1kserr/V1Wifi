@@ -56,7 +56,7 @@ class CaptureCheckResult:
 def verify_capture_file(cap_path: Path, bssid: str = "") -> CaptureCheckResult:
     """Проверяет целостность дампа на наличие EAPOL / WPA Handshake через tshark и aircrack-ng."""
     if not cap_path.is_file():
-        return CaptureCheckResult(cap_path, 0, 0, False, "Файл не найден.")
+        return CaptureCheckResult(cap_path, 0, 0, False, pick("Файл не найден.", "File not found."))
 
     eapol_frames = 0
     handshakes_found = 0
@@ -97,11 +97,17 @@ def verify_capture_file(cap_path: Path, bssid: str = "") -> CaptureCheckResult:
 
     valid = handshakes_found > 0 or eapol_frames >= 4
     if valid:
-        details = f"Валидный дамп: найдено handshake={handshakes_found}, EAPOL-кадров={eapol_frames}."
+        details = pick(
+            f"Валидный дамп: найдено handshake={handshakes_found}, EAPOL-кадров={eapol_frames}.",
+            f"Valid capture: handshakes={handshakes_found}, EAPOL frames={eapol_frames}.",
+        )
     elif eapol_frames > 0:
-        details = f"Частичный обмен EAPOL ({eapol_frames} кадров), полный handshake не зафиксирован."
+        details = pick(
+            f"Частичный обмен EAPOL ({eapol_frames} кадров), полный handshake не зафиксирован.",
+            f"Partial EAPOL exchange ({eapol_frames} frames), full handshake not confirmed.",
+        )
     else:
-        details = "Handshake / EAPOL-кадры не обнаружены."
+        details = pick("Handshake / EAPOL-кадры не обнаружены.", "No handshake / EAPOL frames detected.")
 
     return CaptureCheckResult(
         path=cap_path,
@@ -115,7 +121,7 @@ def verify_capture_file(cap_path: Path, bssid: str = "") -> CaptureCheckResult:
 def clean_handshake_file(cap_path: Path, out_path: Path | None = None, bssid: str = "") -> tuple[bool, Path, str]:
     """Очищает .cap от лишнего трафика через wpaclean (или tshark), оставляя чистый handshake."""
     if not cap_path.is_file():
-        return (False, cap_path, "Исходный файл захвата не найден.")
+        return (False, cap_path, pick("Исходный файл захвата не найден.", "Source capture file not found."))
 
     target_out = out_path or cap_path.with_name(f"{cap_path.stem}_clean.cap")
     if target_out.exists():
@@ -156,12 +162,21 @@ def clean_handshake_file(cap_path: Path, out_path: Path | None = None, bssid: st
             pass
 
     if not target_out.is_file() or target_out.stat().st_size == 0:
-        return (False, target_out, "Не удалось очистить handshake (возможно, в дампе нет полного 4-way обмена).")
+        return (False, target_out, pick(
+            "Не удалось очистить handshake (возможно, в дампе нет полного 4-way обмена).",
+            "Failed to clean handshake (capture may lack a complete 4-way exchange).",
+        ))
 
     check = verify_capture_file(target_out, bssid=bssid)
     if not check.valid:
-        return (False, target_out, f"Очищенный файл создан, но handshake не подтверждён: {check.details}")
-    return (True, target_out, f"Handshake очищен -> {target_out.name} ({check.details})")
+        return (False, target_out, pick(
+            f"Очищенный файл создан, но handshake не подтверждён: {check.details}",
+            f"Cleaned file created, but handshake not verified: {check.details}",
+        ))
+    return (True, target_out, pick(
+        f"Handshake очищен -> {target_out.name} ({check.details})",
+        f"Handshake cleaned -> {target_out.name} ({check.details})",
+    ))
 
 
 def audit_handshake_with_wordlist(
@@ -171,11 +186,11 @@ def audit_handshake_with_wordlist(
 ) -> tuple[bool, str, str]:
     """Проверяет стойкость пароля захваченного handshake по словарю пользователя через aircrack-ng."""
     if not cap_path.is_file():
-        return (False, "", "Файл захвата .cap не найден.")
+        return (False, "", pick("Файл захвата .cap не найден.", "Capture .cap file not found."))
     if not wordlist_path.is_file():
-        return (False, "", f"Файл словаря не найден: {wordlist_path}")
+        return (False, "", pick(f"Файл словаря не найден: {wordlist_path}", f"Wordlist file not found: {wordlist_path}"))
     if not shutil.which("aircrack-ng"):
-        return (False, "", "Утилита aircrack-ng не установлена.")
+        return (False, "", pick("Утилита aircrack-ng не установлена.", "aircrack-ng utility is not installed."))
 
     with tempfile.TemporaryDirectory(prefix="v1wifi_key_") as tmp_dir:
         key_out = Path(tmp_dir) / "found_key.txt"
@@ -184,33 +199,48 @@ def audit_handshake_with_wordlist(
             cmd.extend(["-b", bssid])
         cmd.append(str(cap_path))
 
-        print(f"[*] Проверка handshake ({cap_path.name}) по словарю {wordlist_path.name}...")
+        print(pick(
+            f"[*] Проверка handshake ({cap_path.name}) по словарю {wordlist_path.name}...",
+            f"[*] Auditing handshake ({cap_path.name}) with wordlist {wordlist_path.name}...",
+        ))
         try:
             proc = subprocess.run(cmd, check=False)
         except KeyboardInterrupt:
-            return (False, "", "Проверка по словарю остановлена пользователем.")
+            return (False, "", pick("Проверка по словарю остановлена пользователем.", "Wordlist audit stopped by user."))
 
         if key_out.is_file():
             found_key = key_out.read_text(encoding="utf-8", errors="ignore").strip()
             if found_key:
                 send_desktop_notification(
                     "V1Wifi Password Audit",
-                    f"Найден пароль в словаре для {cap_path.name}",
+                    pick(
+                        f"Найден пароль в словаре для {cap_path.name}",
+                        f"Password found in wordlist for {cap_path.name}",
+                    ),
                     urgency="critical",
                 )
-                return (True, found_key, f"Пароль найден в словаре: {found_key}")
+                return (True, found_key, pick(
+                    f"Пароль найден в словаре: {found_key}",
+                    f"Password found in wordlist: {found_key}",
+                ))
 
         if proc.returncode != 0:
-            return (False, "", f"aircrack-ng завершился с кодом {proc.returncode}.")
-        return (False, "", "Пароль в указанном словаре не найден.")
+            return (False, "", pick(
+                f"aircrack-ng завершился с кодом {proc.returncode}.",
+                f"aircrack-ng exited with code {proc.returncode}.",
+            ))
+        return (False, "", pick("Пароль в указанном словаре не найден.", "Password not found in the selected wordlist."))
 
 
 def convert_to_hc22000(cap_path: Path, out_path: Path | None = None) -> tuple[bool, Path, int, str]:
     """Конвертирует .cap / .pcapng в формат hashcat 22000 (.hc22000) с помощью hcxpcapngtool."""
     if not cap_path.is_file():
-        return (False, cap_path, 0, "Исходный файл захвата не найден.")
+        return (False, cap_path, 0, pick("Исходный файл захвата не найден.", "Source capture file not found."))
     if not shutil.which("hcxpcapngtool"):
-        return (False, cap_path, 0, "Утилита hcxpcapngtool не установлена (пакет hcxtools).")
+        return (False, cap_path, 0, pick(
+            "Утилита hcxpcapngtool не установлена (пакет hcxtools).",
+            "hcxpcapngtool is not installed (hcxtools package).",
+        ))
 
     target_out = out_path or cap_path.with_suffix(".hc22000")
     try:
@@ -223,17 +253,26 @@ def convert_to_hc22000(cap_path: Path, out_path: Path | None = None) -> tuple[bo
             check=False,
         )
     except (subprocess.SubprocessError, OSError) as exc:
-        return (False, target_out, 0, f"Ошибка запуска hcxpcapngtool: {exc}")
+        return (False, target_out, 0, pick(
+            f"Ошибка запуска hcxpcapngtool: {exc}",
+            f"Failed to run hcxpcapngtool: {exc}",
+        ))
 
     if not target_out.is_file():
         msg = (proc.stderr or proc.stdout).strip().splitlines()
-        hint = msg[-1] if msg else "подходящих PMKID/EAPOL-хешей не найдено."
-        return (False, target_out, 0, f"Файл .hc22000 не создан: {hint}")
+        hint = msg[-1] if msg else pick("подходящих PMKID/EAPOL-хешей не найдено.", "no valid PMKID/EAPOL hashes found.")
+        return (False, target_out, 0, pick(
+            f"Файл .hc22000 не создан: {hint}",
+            f"Failed to create .hc22000 file: {hint}",
+        ))
 
     lines = [line for line in target_out.read_text(encoding="utf-8", errors="ignore").splitlines() if line.strip()]
     if not lines:
-        return (False, target_out, 0, "Файл .hc22000 пуст (EAPOL/PMKID не извлечены).")
-    return (True, target_out, len(lines), f"Извлечено хешей: {len(lines)} -> {target_out.name}")
+        return (False, target_out, 0, pick("Файл .hc22000 пуст (EAPOL/PMKID не извлечены).", ".hc22000 file is empty (no EAPOL/PMKID extracted)."))
+    return (True, target_out, len(lines), pick(
+        f"Извлечено хешей: {len(lines)} -> {target_out.name}",
+        f"Extracted hashes: {len(lines)} -> {target_out.name}",
+    ))
 
 
 def _list_capture_files(captures_dir: Path) -> list[Path]:
@@ -249,20 +288,27 @@ def _pick_capture_file(captures_dir: Path, title: str) -> Path | None:
     """Позволяет выбрать существующий .cap/.pcapng файл по номеру."""
     files = _list_capture_files(captures_dir)
     if not files:
-        print(f"[!] В папке {captures_dir} пока нет файлов .cap или .pcapng.")
+        print(pick(
+            f"[!] В папке {captures_dir} пока нет файлов .cap или .pcapng.",
+            f"[!] No .cap or .pcapng files found in {captures_dir}.",
+        ))
         return None
 
     print(f"\n{title} ({captures_dir}):")
+    kb_unit = pick("КБ", "KB")
     for idx, f in enumerate(files, start=1):
         size_kb = max(1, (f.stat().st_size + 1023) // 1024)
-        print(f"  [{idx}] {f.name} ({size_kb} КБ)")
+        print(f"  [{idx}] {f.name} ({size_kb} {kb_unit})")
 
-    raw = input(f"\nВыберите номер файла (1-{len(files)}, 0=отмена): ").strip()
+    raw = input(pick(
+        f"\nВыберите номер файла (1-{len(files)}, 0=отмена): ",
+        f"\nSelect file number (1-{len(files)}, 0=cancel): ",
+    )).strip()
     if raw == "0" or not raw:
         return None
     idx = parse_int_in_range(raw, 1, len(files))
     if idx is None:
-        print("[!] Неверный номер файла.")
+        print(pick("[!] Неверный номер файла.", "[!] Invalid file number."))
         return None
     return files[idx - 1]
 
@@ -271,29 +317,37 @@ def _check_existing_captures(captures_dir: Path) -> None:
     """Показывает файлы захвата в папке captures/ и проверяет выбранный (или все)."""
     files = _list_capture_files(captures_dir)
     if not files:
-        print(f"[!] В папке {captures_dir} пока нет файлов .cap или .pcapng.")
+        print(pick(
+            f"[!] В папке {captures_dir} пока нет файлов .cap или .pcapng.",
+            f"[!] No .cap or .pcapng files found in {captures_dir}.",
+        ))
         return
 
-    print(f"\nФайлы захвата в {captures_dir}:")
+    print(pick(f"\nФайлы захвата в {captures_dir}:", f"\nCapture files in {captures_dir}:"))
+    kb_unit = pick("КБ", "KB")
     for idx, f in enumerate(files, start=1):
         size_kb = max(1, (f.stat().st_size + 1023) // 1024)
-        print(f"  [{idx}] {f.name} ({size_kb} КБ)")
+        print(f"  [{idx}] {f.name} ({size_kb} {kb_unit})")
 
-    raw = input(f"\nВыберите номер файла (1-{len(files)}, 0=проверить все): ").strip()
+    raw = input(pick(
+        f"\nВыберите номер файла (1-{len(files)}, 0=проверить все): ",
+        f"\nSelect file number (1-{len(files)}, 0=check all): ",
+    )).strip()
+    no_txt = pick("НЕТ", "NO")
     if raw == "0":
         for f in files:
             res = verify_capture_file(f)
-            badge = style("OK", GREEN) if res.valid else style("НЕТ", YELLOW)
+            badge = style("OK", GREEN) if res.valid else style(no_txt, YELLOW)
             print(f"  [{badge}] {f.name}: {res.details}")
         return
 
     idx = parse_int_in_range(raw, 1, len(files))
     if idx is None:
-        print("[!] Неверный номер файла.")
+        print(pick("[!] Неверный номер файла.", "[!] Invalid file number."))
         return
 
     res = verify_capture_file(files[idx - 1])
-    badge = style("OK", GREEN) if res.valid else style("НЕТ", YELLOW)
+    badge = style("OK", GREEN) if res.valid else style(no_txt, YELLOW)
     print(f"\n[{badge}] {res.path.name}: {res.details}")
 
 
@@ -308,7 +362,7 @@ def run_smart_handshake_capture(
 ) -> CaptureCheckResult | None:
     """Захватывает трафик с таймером, досрочной остановкой по Enter и автоостановкой при поимке handshake."""
     if not shutil.which("airodump-ng"):
-        print("[!] Утилита airodump-ng не найдена.")
+        print(pick("[!] Утилита airodump-ng не найдена.", "[!] airodump-ng utility not found."))
         return None
 
     cmd = build_bash_command("handshake_capture", iface, bssid, channel, str(prefix), "0")
@@ -325,21 +379,30 @@ def run_smart_handshake_capture(
     pulse_sent = False
     is_tty = sys.stdin.isatty() and sys.stdout.isatty()
 
-    print(f"[*] Захват handshake для {bssid} (CH {channel}) — автоостановка при поимке [Enter — стоп]...")
+    print(pick(
+        f"[*] Захват handshake для {bssid} (CH {channel}) — автоостановка при поимке [Enter — стоп]...",
+        f"[*] Capturing handshake for {bssid} (CH {channel}) — auto-stops on capture [Enter — stop]...",
+    ))
     try:
         while proc.poll() is None:
             now = time.monotonic()
             elapsed = int(now - start_ts)
 
             if is_tty:
-                t_txt = f"{elapsed}/{timeout_sec}с" if timeout_sec > 0 else f"{elapsed}с"
-                print(f"\r[*] Ожидание handshake: {t_txt} [Enter — завершить]   ", end="", flush=True)
+                sec_u = pick("с", "s")
+                t_txt = f"{elapsed}/{timeout_sec}{sec_u}" if timeout_sec > 0 else f"{elapsed}{sec_u}"
+                wait_lbl = pick("Ожидание handshake", "Waiting for handshake")
+                stop_hint = pick("[Enter — завершить]", "[Enter — stop]")
+                print(f"\r[*] {wait_lbl}: {t_txt} {stop_hint}   ", end="", flush=True)
 
             if send_pulse and not pulse_sent and elapsed >= 3:
                 pulse_sent = True
                 if is_tty:
                     print()
-                print("[*] Отправка короткого импульса деаутентификации (3 пакета) для переподключения...")
+                print(pick(
+                    "[*] Отправка короткого импульса деаутентификации (3 пакета) для переподключения...",
+                    "[*] Sending brief deauth pulse (3 packets) to prompt client reconnect...",
+                ))
                 args = [bssid, iface, channel, "3"]
                 if client_mac:
                     args.append(client_mac)
@@ -353,13 +416,19 @@ def run_smart_handshake_capture(
                         if is_tty:
                             print()
                         print(style(f"[+] {check.details}", GREEN))
-                        send_desktop_notification("V1Wifi Handshake", f"Пойман handshake для {bssid}")
+                        send_desktop_notification(
+                            "V1Wifi Handshake",
+                            pick(f"Пойман handshake для {bssid}", f"Handshake captured for {bssid}"),
+                        )
                         return check
 
             if timeout_sec > 0 and elapsed >= timeout_sec:
                 if is_tty:
                     print()
-                print(f"[!] Достигнут таймаут ожидания ({timeout_sec}с).")
+                print(pick(
+                    f"[!] Достигнут таймаут ожидания ({timeout_sec}с).",
+                    f"[!] Wait timeout reached ({timeout_sec}s).",
+                ))
                 break
 
             if sys.stdin.isatty():
@@ -368,14 +437,14 @@ def run_smart_handshake_capture(
                     sys.stdin.readline()
                     if is_tty:
                         print()
-                    print("[*] Ожидание остановлено пользователем.")
+                    print(pick("[*] Ожидание остановлено пользователем.", "[*] Capture stopped by user."))
                     break
             else:
                 time.sleep(0.3)
     except KeyboardInterrupt:
         if is_tty:
             print()
-        print("\n[*] Захват остановлен пользователем.")
+        print(pick("\n[*] Захват остановлен пользователем.", "\n[*] Capture stopped by user."))
     finally:
         _terminate_process_group(proc)
 
@@ -502,33 +571,42 @@ def main() -> None:
             return
         channel = net.channel
         while not is_valid_channel(channel):
-            channel = prompt_with_default("Введите канал сети (1-14 или 32-177)", "1")
-        raw_dur = prompt_with_default("Таймаут ожидания в сек (0 = до поимки или Enter)", "45")
+            channel = prompt_with_default(pick("Введите канал сети (1-14 или 32-177)", "Enter channel (1-14 or 32-177)"), "1")
+        raw_dur = prompt_with_default(pick(
+            "Таймаут ожидания в сек (0 = до поимки или Enter)",
+            "Wait timeout in sec (0 = until captured or Enter)",
+        ), "45")
         duration = parse_int_in_range(raw_dur, 0, 3600) or 0
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         safe_ssid = re.sub(r"[^A-Za-z0-9_-]+", "_", net.essid)[:20] or "net"
         prefix = captures_dir / f"hs_{safe_ssid}_{stamp}"
         res = run_smart_handshake_capture(iface, net.bssid, channel, prefix, duration, send_pulse=False)
         if res is not None:
-            print(f"\n[*] Итог проверки {res.path.name}: {res.details}")
+            print(f"\n[*] {pick('Итог проверки', 'Verification result')} {res.path.name}: {res.details}")
         return
 
     if choice == "3":
         if not shutil.which("hcxdumptool"):
-            print("[!] Утилита hcxdumptool не установлена (см. install.sh или README.md).")
+            print(pick(
+                "[!] Утилита hcxdumptool не установлена (см. install.sh или README.md).",
+                "[!] hcxdumptool is not installed (see install.sh or README.md).",
+            ))
             return
         iface = ensure_monitor_interface(config)
         if not iface:
             return
-        ch_spec = prompt_with_default("Каналы с суффиксом диапазона (a=2.4ГГц, b=5ГГц)", "1a,6a,11a")
-        raw_dur = prompt_with_default("Длительность захвата в сек", "30")
+        ch_spec = prompt_with_default(pick(
+            "Каналы с суффиксом диапазона (a=2.4ГГц, b=5ГГц)",
+            "Channels with band suffix (a=2.4GHz, b=5GHz)",
+        ), "1a,6a,11a")
+        raw_dur = prompt_with_default(pick("Длительность захвата в сек", "Capture duration in sec"), "30")
         duration = parse_int_in_range(raw_dur, 5, 3600) or 30
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         outfile = captures_dir / f"hcx_{stamp}.pcapng"
         run_bash("hcx_capture", iface, ch_spec, str(outfile), str(duration))
         if outfile.is_file():
             res = verify_capture_file(outfile)
-            print(f"\n[*] Результат проверки {outfile.name}: {res.details}")
+            print(f"\n[*] {pick('Результат проверки', 'Verification result')} {outfile.name}: {res.details}")
         return
 
     if choice == "4":
@@ -536,31 +614,31 @@ def main() -> None:
         return
 
     if choice == "5":
-        picked = _pick_capture_file(captures_dir, "Выберите .cap для очистки через wpaclean")
+        picked = _pick_capture_file(captures_dir, pick("Выберите .cap для очистки через wpaclean", "Select .cap file to clean via wpaclean"))
         if picked is not None:
             ok, out_p, msg = clean_handshake_file(picked)
             print(style(f"\n[{'OK' if ok else 'ERR'}] {msg}", GREEN if ok else YELLOW))
             if ok:
-                print(f"    Файл: {out_p}")
+                print(f"    {pick('Файл:', 'File:')} {out_p}")
         return
 
     if choice == "6":
-        picked = _pick_capture_file(captures_dir, "Выберите .cap для проверки по словарю")
+        picked = _pick_capture_file(captures_dir, pick("Выберите .cap для проверки по словарю", "Select .cap file for wordlist audit"))
         if picked is not None:
             _prompt_wordlist_and_audit(picked)
         return
 
     if choice == "7":
-        picked = _pick_capture_file(captures_dir, "Выберите файл для конвертации в .hc22000")
+        picked = _pick_capture_file(captures_dir, pick("Выберите файл для конвертации в .hc22000", "Select file to convert to .hc22000"))
         if picked is not None:
             ok, out_path, count, details = convert_to_hc22000(picked)
             badge = style("OK", GREEN) if ok else style("ERR", YELLOW)
             print(f"\n[{badge}] {details}")
             if ok:
-                print(f"    Путь: {out_path} (записей: {count})")
+                print(f"    {pick('Путь', 'Path')}: {out_path} ({pick('записей', 'hashes')}: {count})")
         return
 
-    print("[!] Неверный выбор.")
+    print(pick("[!] Неверный выбор.", "[!] Invalid choice."))
 
 
 if __name__ == "__main__":

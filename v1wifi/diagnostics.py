@@ -28,26 +28,29 @@ from v1wifi.web_report import serve_and_open_dashboard
 
 def print_system_status() -> None:
     """Выводит статус прав root, Wi-Fi адаптеров (включая iw phy), rfkill и утилит."""
-    print("\n=== Состояние прав и адаптеров ===")
-    print(f"Права суперпользователя (root): {'Да' if is_root() else 'Нет (команды будут вызываться через sudo)'}")
+    print(pick("\n=== Состояние прав и адаптеров ===", "\n=== System, Rights & Adapters ==="))
+    print(
+        f"{pick('Права суперпользователя (root)', 'Root privileges')}: "
+        f"{pick('Да', 'Yes') if is_root() else pick('Нет (команды будут вызываться через sudo)', 'No (commands will run via sudo)')}"
+    )
 
     interfaces = list_wireless_interfaces()
     if not interfaces:
-        print("Беспроводные адаптеры: не обнаружены.")
+        print(pick("Беспроводные адаптеры: не обнаружены.", "Wireless adapters: none found."))
     else:
         for iface in interfaces:
-            bus = "USB" if iface.is_usb else "встроенный"
+            bus = "USB" if iface.is_usb else pick("встроенный", "built-in")
             caps = get_phy_capabilities(iface.name)
             cap_info = ""
             if caps is not None:
                 bands = []
                 if caps.supports_2ghz:
-                    bands.append("2.4ГГц")
+                    bands.append(pick("2.4ГГц", "2.4GHz"))
                 if caps.supports_5ghz:
-                    bands.append("5ГГц")
+                    bands.append(pick("5ГГц", "5GHz"))
                 if caps.supports_6ghz:
-                    bands.append("6ГГц")
-                mon_txt = "monitor=да" if caps.supports_monitor else "monitor=нет"
+                    bands.append(pick("6ГГц", "6GHz"))
+                mon_txt = pick("monitor=да", "monitor=yes") if caps.supports_monitor else pick("monitor=нет", "monitor=no")
                 cap_info = f", {caps.phy_name}({mon_txt}, {'/'.join(bands) or '-'})"
             print(
                 f" - {iface.name} ({bus}): mode={iface.mode}, mac={iface.mac or '-'}, "
@@ -55,29 +58,29 @@ def print_system_status() -> None:
             )
 
     if shutil.which("rfkill"):
-        print("\n=== Состояние rfkill ===")
+        print(pick("\n=== Состояние rfkill ===", "\n=== rfkill Status ==="))
         proc = subprocess.run(["rfkill", "list"], capture_output=True, text=True, check=False)
-        print(proc.stdout.strip() or "Блокировок не найдено.")
+        print(proc.stdout.strip() or pick("Блокировок не найдено.", "No blocks found."))
 
-    print("\n=== Проверка утилит ===")
+    print(pick("\n=== Проверка утилит ===", "\n=== Utilities Check ==="))
     missing_names: list[str] = []
     for name, required, found, desc in check_dependencies():
-        mark = "OK" if found else ("ОТСУТСТВУЕТ (обяз.)" if required else "нет (опц.)")
+        mark = "OK" if found else (pick("ОТСУТСТВУЕТ (обяз.)", "MISSING (required)") if required else pick("нет (опц.)", "no (opt.)"))
         print(f" - {name:<13} [{mark:<19}] — {desc}")
         if not found:
             missing_names.append(name)
 
     if missing_names:
-        print("\nПодсказка по установке недостающих пакетов:")
+        print(pick("\nПодсказка по установке недостающих пакетов:", "\nInstall hint for missing packages:"))
         print("  Arch Linux:          sudo pacman -S aircrack-ng wireless_tools iw reaver pixiewps macchanger")
         print("  Debian/Ubuntu/Kali:  sudo apt install aircrack-ng wireless-tools iw reaver pixiewps macchanger")
-        print("  Или автоустановка:   sudo ./install.sh")
+        print(f"  {pick('Или автоустановка:', 'Or auto-install:')}   sudo ./install.sh")
 
 
 def run_injection_test() -> None:
     """Автоматически включает monitor и запускает тест инъекции пакетов (`aireplay-ng --test`)."""
     if not shutil.which("aireplay-ng"):
-        print("[!] Утилита aireplay-ng не найдена.")
+        print(pick("[!] Утилита aireplay-ng не найдена.", "[!] aireplay-ng utility not found."))
         return
 
     config = load_config()
@@ -91,20 +94,20 @@ def run_injection_test() -> None:
     try:
         subprocess.run(cmd, check=False)
     except KeyboardInterrupt:
-        print("\nОстановлено пользователем.")
+        print(pick("\nОстановлено пользователем.", "\nStopped by user."))
 
 
 def run_mac_spoof() -> None:
     """Меняет MAC-адрес выбранного адаптера на случайный или заданный."""
     config = load_config()
     iface = choose_interface(
-        prompt="Выберите адаптер для смены MAC-адреса",
+        prompt=pick("Выберите адаптер для смены MAC-адреса", "Select adapter for MAC spoofing"),
         config_default=str(config.get("default_interface", "")),
         auto_select=bool(config.get("auto_select_adapter", True)),
     )
-    raw_mac = prompt_with_default("Введите новый MAC (Enter — сгенерировать случайный)", "")
+    raw_mac = prompt_with_default(pick("Введите новый MAC (Enter — сгенерировать случайный)", "Enter new MAC (Enter — generate random)"), "")
     if raw_mac and not is_valid_mac(raw_mac):
-        print("[!] Неверный формат MAC-адреса (ожидается AA:BB:CC:DD:EE:FF).")
+        print(pick("[!] Неверный формат MAC-адреса (ожидается AA:BB:CC:DD:EE:FF).", "[!] Invalid MAC format (expected AA:BB:CC:DD:EE:FF)."))
         return
     args = [iface]
     if raw_mac:
@@ -122,25 +125,31 @@ def view_reports_and_logs() -> None:
         reverse=True,
     )
     if not files:
-        print(f"\n[!] В папке {reports_dir} пока нет отчётов и логов.")
+        print(pick(f"\n[!] В папке {reports_dir} пока нет отчётов и логов.", f"\n[!] No reports or logs found in {reports_dir}."))
         return
 
-    print(f"\nФайлы в {reports_dir}:")
+    print(pick(f"\nФайлы в {reports_dir}:", f"\nFiles in {reports_dir}:"))
+    kb_unit = pick("КБ", "KB")
     for idx, f in enumerate(files[:20], start=1):
         size_kb = max(1, (f.stat().st_size + 1023) // 1024)
-        print(f"  [{idx}] {f.name} ({size_kb} КБ)")
+        print(f"  [{idx}] {f.name} ({size_kb} {kb_unit})")
 
-    raw = input(f"\nВыберите номер для просмотра (1-{min(len(files), 20)}, 0=назад): ").strip()
+    raw = input(
+        pick(
+            f"\nВыберите номер для просмотра (1-{min(len(files), 20)}, 0=назад): ",
+            f"\nSelect file number to view (1-{min(len(files), 20)}, 0=back): ",
+        )
+    ).strip()
     if raw == "0" or not raw:
         return
     idx = parse_int_in_range(raw, 1, min(len(files), 20))
     if idx is None:
-        print("[!] Неверный номер файла.")
+        print(pick("[!] Неверный номер файла.", "[!] Invalid file number."))
         return
 
     target: Path = files[idx - 1]
     lines = target.read_text(encoding="utf-8", errors="ignore").splitlines()
-    print(style(f"\n=== Содержимое {target.name} (последние 60 строк) ===", CYAN))
+    print(style(pick(f"\n=== Содержимое {target.name} (последние 60 строк) ===", f"\n=== Contents of {target.name} (last 60 lines) ==="), CYAN))
     for line in lines[-60:]:
         print(line)
 
@@ -176,7 +185,7 @@ def main() -> None:
         elif choice == "0":
             return
         else:
-            print("[!] Неверный пункт меню.")
+            print(pick("[!] Неверный пункт меню.", "[!] Invalid menu option."))
 
 
 if __name__ == "__main__":

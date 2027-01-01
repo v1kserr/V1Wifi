@@ -22,6 +22,7 @@ import v1wifi.channels as channels
 import v1wifi.core as core
 import v1wifi.handshake as handshake
 import v1wifi.i18n as i18n
+import v1wifi.lan_scan as lan_scan
 import v1wifi.oui as oui
 import v1wifi.themes as themes
 import v1wifi.ui as ui
@@ -462,13 +463,87 @@ class V1WifiModulesTests(unittest.TestCase):
         self.assertEqual(themes.get_theme_tokens("oled_black")["bg"], "#000000")
         self.assertEqual(themes.get_theme_tokens("unknown_theme")["tag"], "WINTER CONCRETE")
 
-        # Проверяем, что все подмодули корректно работают в английской локали
+        # Проверяем, что модули и отчёты корректно локализуются в английском языке
         with patch("v1wifi.i18n.get_language", return_value="en"), \
              patch("builtins.input", return_value="0"), \
              redirect_stdout(io.StringIO()) as buf:
             import v1wifi.monitor as mon
             mon.main()
         self.assertIn("MONITOR MODE", buf.getvalue())
+
+        with patch("v1wifi.i18n.get_language", return_value="en"):
+            res = handshake.verify_capture_file(Path("/no/such/file.cap"))
+            self.assertEqual(res.details, "File not found.")
+            entries_en = audit.build_audit_entries([core.WifiNetwork("50:FF:20:00:00:01", "6", -40, "OPN", "", "", 10, "Cafe")])
+            self.assertIn("Unencrypted network (Open)", entries_en[0].findings)
+            md_en = audit.render_markdown_report(entries_en, "2026-01-01")
+            self.assertIn("Wi-Fi Security Audit Report", md_en)
+            self.assertIn("Enable WPA2-PSK (AES/CCMP) or WPA3-SAE encryption", md_en)
+
+        with patch("main.load_config", return_value={"language": "en", "ui_theme": "oled_black", "check_updates_on_startup": False}), \
+             redirect_stdout(io.StringIO()) as menu_buf:
+            main._render_menu()
+        menu_out = menu_buf.getvalue()
+        self.assertIn("MAIN MENU", menu_out)
+        self.assertIn("LAN device discovery (ARP)", menu_out)
+        en_boxes = [line for line in menu_out.splitlines() if line.startswith(("╭", "│", "├", "╰"))]
+        self.assertEqual({ui.display_width(line) for line in en_boxes}, {76})
+
+    def test_lan_scan_parsers_and_cidr_validation(self) -> None:
+        self.assertTrue(lan_scan.is_valid_cidr("192.168.0.0/24"))
+        self.assertFalse(lan_scan.is_valid_cidr("not-a-subnet"))
+
+        nmap_sample = "\n".join([
+            "Starting Nmap 7.95",
+            "Nmap scan report for router.lan (192.168.0.1)",
+            "Host is up (0.0020s latency).",
+            "MAC Address: 50:FF:20:11:22:33 (TP-Link Systems)",
+            "Nmap scan report for 192.168.0.42",
+            "Host is up (0.010s latency).",
+            "MAC Address: A4:83:E7:00:00:01 (Apple)",
+        ])
+        nmap_hosts = lan_scan.parse_nmap_arp_output(nmap_sample)
+        self.assertEqual(len(nmap_hosts), 2)
+        self.assertEqual(nmap_hosts[0].ip, "192.168.0.1")
+        self.assertEqual(nmap_hosts[0].hostname, "router.lan")
+        self.assertEqual(nmap_hosts[1].vendor, "Apple")
+
+        enriched = lan_scan.enrich_hosts(nmap_hosts, gateway_ip="192.168.0.1", resolve_dns=False)
+        self.assertTrue(enriched[0].is_gateway)
+        self.assertIn(enriched[0].device_type, {"Роутер / Шлюз", "Router / Gateway"})
+        self.assertEqual(oui.classify_device_type("02:11:22:33:44:55"), "Смартфон (Random MAC)")
+        with patch("v1wifi.i18n.get_language", return_value="en"):
+            self.assertEqual(oui.classify_device_type("B8:27:EB:12:34:56"), "IoT / Smart Home")
+            self.assertEqual(oui.classify_device_type("50:FF:20:11:22:33", hostname="my-iphone.local"), "Apple Mobile")
+
+        arpscan_sample = "192.168.0.1\t50:ff:20:11:22:33\tTP-Link\n192.168.0.25\t02:aa:bb:cc:dd:ee\t(Unknown)\n"
+        arp_hosts = lan_scan.parse_arp_scan_output(arpscan_sample)
+        self.assertEqual(len(arp_hosts), 2)
+        self.assertEqual(arp_hosts[0].mac, "50:FF:20:11:22:33")
+        self.assertEqual(arp_hosts[1].vendor, "Random/Local MAC")
+
+        netdisc_sample = " 192.168.0.10     b8:27:eb:12:34:56     1      60  Raspberry Pi Foundation\n"
+        nd_hosts = lan_scan.parse_netdiscover_output(netdisc_sample)
+        self.assertEqual(len(nd_hosts), 1)
+        self.assertEqual(nd_hosts[0].source, "netdiscover")
+
+        neigh_sample = "192.168.0.1 lladdr 50:ff:20:11:22:33 REACHABLE\n192.168.0.99 INCOMPLETE\n"
+        neigh_hosts = lan_scan.parse_ip_neigh_output(neigh_sample)
+        self.assertEqual(len(neigh_hosts), 2)
+        self.assertEqual(neigh_hosts[0].state, "REACHABLE")
+
+        import v1wifi.scanner as scanner_mod
+
+        fake_client = core.WifiClient("A4:83:E7:00:00:01", -42, 10, "50:FF:20:11:22:33", ("HomeNet",))
+        fake_net = core.WifiNetwork("50:FF:20:11:22:33", "6", -38, "WPA2", "CCMP", "PSK", 20, "HomeNet", [fake_client])
+        with patch.object(scanner_mod, "run_bash", return_value=0), \
+             patch.object(scanner_mod, "parse_airodump_csv", return_value=[fake_net]), \
+             patch.object(scanner_mod, "parse_probe_requests", return_value=[fake_client]), \
+             patch.object(scanner_mod, "read_local_arp_cache", return_value=[lan_scan.LanHost("192.168.0.55", "A4:83:E7:00:00:01", "Apple", "ip-neigh", "REACHABLE")]), \
+             redirect_stdout(io.StringIO()) as inv_buf:
+            scanner_mod.run_device_inventory("wlan0mon", "bg", 1)
+        self.assertIn("192.168.0.55", inv_buf.getvalue())
+        self.assertIn("Apple", inv_buf.getvalue())
 
     def test_installer_interactive_menu_statuses_and_steps(self) -> None:
         install_script = core.PROJECT_ROOT / "install.sh"

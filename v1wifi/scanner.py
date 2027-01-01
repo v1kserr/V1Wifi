@@ -11,14 +11,16 @@ from v1wifi.core import (
     ensure_dir,
     ensure_monitor_interface,
     load_config,
+    parse_airodump_csv,
     parse_probe_requests,
     prompt_with_default,
     run_bash,
     warn_if_unsupported_band,
 )
 from v1wifi.i18n import pick
-from v1wifi.oui import lookup_vendor
-from v1wifi.ui import CYAN, GRAY, MAGENTA, WHITE, print_box, print_gradient_banner, style
+from v1wifi.lan_scan import read_local_arp_cache
+from v1wifi.oui import classify_device_type, is_locally_administered_mac, lookup_vendor
+from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, WHITE, pad_visible, print_box, print_gradient_banner, style
 
 BANNER = r'''
 ██╗░░░██╗░░███╗░░░██╗░░░░░░░██╗██╗███████╗██╗░░░░░░░██████╗░█████╗░░█████╗░███╗░░██╗███╗░░██╗███████╗██████╗░
@@ -48,8 +50,57 @@ def run_probe_analyzer(iface: str, band: str, duration_sec: int) -> None:
     print("-" * 78)
     for idx, cl in enumerate(clients, start=1):
         vendor = lookup_vendor(cl.mac, max_len=17)
+        dtype = classify_device_type(cl.mac, vendor=vendor)
         essids = ", ".join(cl.probed_essids)
-        print(f"{idx:<3} {cl.mac:<18} {cl.power:<5} {vendor:<18} {essids}")
+        print(f"{idx:<3} {cl.mac:<18} {cl.power:<5} {vendor:<18} [{dtype}] -> {essids}")
+
+
+def run_device_inventory(iface: str, band: str, duration_sec: int) -> None:
+    """Сканирует Wi-Fi клиентов и сопоставляет их с типом устройства, Probe и ARP-кешем."""
+    with tempfile.TemporaryDirectory(prefix="v1wifi_devices_") as tmp_dir:
+        prefix = Path(tmp_dir) / "devices"
+        run_bash("net_scan", iface, str(duration_sec), band, str(prefix), quiet=True)
+        csv_path = Path(f"{prefix}-01.csv")
+        networks = parse_airodump_csv(csv_path)
+        probes = parse_probe_requests(csv_path)
+
+    arp_by_mac = {h.mac.upper(): h for h in read_local_arp_cache() if h.mac}
+    probe_map = {p.mac: p.probed_essids for p in probes}
+    ap_essid = {n.bssid: n.essid for n in networks}
+
+    seen_clients: dict[str, tuple[str, int, str, tuple[str, ...]]] = {}
+    for net in networks:
+        for cl in net.clients:
+            seen_clients[cl.mac] = (net.essid, cl.power, cl.bssid, probe_map.get(cl.mac, cl.probed_essids))
+    for p in probes:
+        if p.mac not in seen_clients:
+            parent = ap_essid.get(p.bssid, pick("<не привязан>", "<unassociated>"))
+            seen_clients[p.mac] = (parent, p.power, p.bssid, p.probed_essids)
+
+    if not seen_clients:
+        print(pick("[!] Беспроводные клиентские устройства не обнаружены.", "[!] No wireless client devices detected."))
+        return
+
+    print(style(pick("\nИнвентаризация беспроводных устройств (Wi-Fi + ARP/OUI):", "\nWireless Device Inventory (Wi-Fi + ARP/OUI):"), WHITE))
+    print(
+        f"{'#':<3} {'MAC':<18} {'PWR':<5} {pick('Вендор', 'Vendor'):<17} "
+        f"{pick('Тип устройства', 'Device Type'):<21} {'IP (ARP)':<16} {pick('Сеть / Probe SSIDs', 'Network / Probed SSIDs')}"
+    )
+    print("-" * 106)
+    ordered = sorted(seen_clients.items(), key=lambda kv: kv[1][1], reverse=True)
+    for idx, (mac, (essid, pwr, _bssid, probed)) in enumerate(ordered, start=1):
+        arp = arp_by_mac.get(mac)
+        ip_col = arp.ip if arp else "-"
+        vendor = lookup_vendor(mac, max_len=16)
+        dtype = classify_device_type(mac, vendor=vendor, hostname=arp.hostname if arp else "", ip=arp.ip if arp else "")
+        if is_locally_administered_mac(mac):
+            mac_col = pad_visible(mac, 18)
+        else:
+            mac_col = pad_visible(style(mac, GREEN), 18)
+        info_tail = f"{essid}"
+        if probed:
+            info_tail += f" | probes: {', '.join(probed[:3])}"
+        print(f"{idx:<3} {mac_col} {pwr:<5} {vendor:<17} {dtype[:20]:<21} {ip_col:<16} {info_tail}")
 
 
 def main() -> None:
@@ -82,11 +133,12 @@ def main() -> None:
         f"{style('[1]', MAGENTA)}  {pick('Сканировать весь эфир в реальном времени', 'Scan full spectrum in real time')}",
         f"{style('[2]', MAGENTA)}  {pick('Предварительный скан и выбор конкретной сети по номеру', 'Pre-scan and pick target network by number')}",
         f"{style('[3]', MAGENTA)}  {pick('Анализатор Probe Requests (кто какие сети ищет)', 'Probe Requests analyzer (probed SSIDs)')}",
+        f"{style('[4]', MAGENTA)}  {pick('Инвентаризация устройств (клиенты, тип, вендор, IP/ARP)', 'Wireless device inventory (clients, type, vendor, IP/ARP)')}",
         "---",
         f"{style('[0]', GRAY)}  {pick('Назад', 'Back')}",
     ]
     print()
-    print_box(pick("РЕЖИМ СКАНЕРА", "SCANNER MODE"), rows, width=72, border_color=CYAN)
+    print_box(pick("РЕЖИМ СКАНЕРА", "SCANNER MODE"), rows, width=74, border_color=CYAN)
     mode = input(style(pick("\n❯ Выберите режим [1]: ", "\n❯ Select mode [1]: "), CYAN)).strip() or "1"
     if mode == "0":
         return
@@ -94,6 +146,11 @@ def main() -> None:
     if mode == "3":
         scan_sec = int(config.get("quick_scan_seconds", 10))
         run_probe_analyzer(iface, band, scan_sec)
+        return
+
+    if mode == "4":
+        scan_sec = int(config.get("quick_scan_seconds", 10))
+        run_device_inventory(iface, band, scan_sec)
         return
 
     target_bssid = ""

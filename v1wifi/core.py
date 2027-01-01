@@ -65,20 +65,27 @@ VALID_5GHZ_CHANNELS: frozenset[int] = frozenset({
 MAC_RE = re.compile(r"^([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}$")
 IFACE_RE = re.compile(r"^[A-Za-z0-9_.-]{1,32}$")
 
-TOOLS_CATALOG: tuple[tuple[str, bool, str], ...] = (
-    ("airmon-ng", True, "Управление режимом мониторинга (aircrack-ng)"),
-    ("airodump-ng", True, "Сканирование Wi-Fi сетей и захват пакетов (aircrack-ng)"),
-    ("aireplay-ng", True, "Отправка кадров деаутентификации и тест инъекции (aircrack-ng)"),
-    ("airbase-ng", True, "Создание тестовых точек доступа (aircrack-ng)"),
-    ("iw", True, "Просмотр и настройка беспроводных интерфейсов"),
-    ("iwconfig", False, "Устаревшая утилита настройки Wi-Fi (wireless_tools)"),
-    ("wash", False, "Поиск сетей с включённым WPS (reaver)"),
-    ("reaver", False, "Аудит WPS и проверка Pixie Dust (-K 1)"),
-    ("bully", False, "Альтернативный аудит WPS / Pixie Dust (-d)"),
-    ("pixiewps", False, "Офлайн-подбор WPS PIN по уязвимости Pixie Dust"),
-    ("macchanger", False, "Смена MAC-адреса сетевого интерфейса"),
-    ("rfkill", False, "Проверка аппаратной/программной блокировки радиомодулей"),
-    ("hcxdumptool", False, "Продвинутый захват PMKID/EAPOL фреймов"),
+TOOLS_CATALOG_I18N: tuple[tuple[str, bool, str, str], ...] = (
+    ("airmon-ng", True, "Управление режимом мониторинга (aircrack-ng)", "Monitor mode control (aircrack-ng)"),
+    ("airodump-ng", True, "Сканирование Wi-Fi сетей и захват пакетов (aircrack-ng)", "Wi-Fi scanning & packet capture (aircrack-ng)"),
+    ("aireplay-ng", True, "Отправка кадров деаутентификации и тест инъекции (aircrack-ng)", "Deauth injection & packet injection test (aircrack-ng)"),
+    ("airbase-ng", True, "Создание тестовых точек доступа (aircrack-ng)", "Test Access Point / Rogue AP creation (aircrack-ng)"),
+    ("iw", True, "Просмотр и настройка беспроводных интерфейсов", "Wireless interface inspection & configuration"),
+    ("iwconfig", False, "Устаревшая утилита настройки Wi-Fi (wireless_tools)", "Legacy Wi-Fi config utility (wireless_tools)"),
+    ("wash", False, "Поиск сетей с включённым WPS (reaver)", "WPS-enabled network discovery (reaver)"),
+    ("reaver", False, "Аудит WPS и проверка Pixie Dust (-K 1)", "WPS audit & Pixie Dust check (-K 1)"),
+    ("bully", False, "Альтернативный аудит WPS / Pixie Dust (-d)", "Alternative WPS / Pixie Dust audit (-d)"),
+    ("pixiewps", False, "Офлайн-подбор WPS PIN по уязвимости Pixie Dust", "Offline WPS PIN recovery via Pixie Dust"),
+    ("macchanger", False, "Смена MAC-адреса сетевого интерфейса", "Network interface MAC spoofing"),
+    ("rfkill", False, "Проверка аппаратной/программной блокировки радиомодулей", "Hardware/software RF switch check"),
+    ("hcxdumptool", False, "Продвинутый захват PMKID/EAPOL фреймов", "Advanced PMKID/EAPOL capture"),
+    ("nmap", False, "ARP-обнаружение устройств в подключённой сети (-sn -PR)", "LAN host discovery via ARP (-sn -PR)"),
+    ("arp-scan", False, "Быстрое L2 ARP-сканирование локальной подсети", "Fast L2 ARP network discovery"),
+    ("netdiscover", False, "Активный и пассивный (-p) поиск хостов в сети по ARP", "Active & passive (-p) ARP host discovery"),
+)
+
+TOOLS_CATALOG: tuple[tuple[str, bool, str], ...] = tuple(
+    (name, req, desc_ru) for name, req, desc_ru, _ in TOOLS_CATALOG_I18N
 )
 
 
@@ -143,7 +150,10 @@ def load_config(config_path: Path = CONFIG_PATH) -> dict[str, Any]:
         if isinstance(user_data, dict):
             merged.update(user_data)
     except (OSError, json.JSONDecodeError) as exc:
-        print(f"[!] Предупреждение: не удалось прочитать {config_path.name}: {exc}")
+        print(pick(
+            f"[!] Предупреждение: не удалось прочитать {config_path.name}: {exc}",
+            f"[!] Warning: failed to read {config_path.name}: {exc}",
+        ))
 
     return merged
 
@@ -160,7 +170,10 @@ def save_config(config: dict[str, Any], config_path: Path = CONFIG_PATH) -> bool
         get_logger().info("Config updated: %s", config_path.name)
         return True
     except OSError as exc:
-        print(f"[!] Не удалось сохранить {config_path.name}: {exc}")
+        print(pick(
+            f"[!] Не удалось сохранить {config_path.name}: {exc}",
+            f"[!] Failed to save {config_path.name}: {exc}",
+        ))
         return False
 
 
@@ -271,8 +284,8 @@ def prompt_with_default(prompt_text: str, default: str = "") -> str:
 def check_dependencies() -> list[tuple[str, bool, bool, str]]:
     """Возвращает список (имя, обязателен, найден, описание) для системных инструментов."""
     return [
-        (name, required, shutil.which(name) is not None, desc)
-        for name, required, desc in TOOLS_CATALOG
+        (name, required, shutil.which(name) is not None, pick(desc_ru, desc_en))
+        for name, required, desc_ru, desc_en in TOOLS_CATALOG_I18N
     ]
 
 
@@ -657,13 +670,13 @@ def set_monitor_mode(enable: bool, iface_name: str | None = None, config: dict[s
     cfg = config or load_config()
     interfaces = list_wireless_interfaces()
     if not interfaces and not iface_name:
-        print("[!] Беспроводные Wi-Fi адаптеры не обнаружены.")
+        print(pick("[!] Беспроводные Wi-Fi адаптеры не обнаружены.", "[!] No wireless Wi-Fi adapters detected."))
         return None
 
     target = iface_name
     if not target:
         target = choose_interface(
-            prompt="Выберите адаптер",
+            prompt=pick("Выберите адаптер", "Select adapter"),
             config_default=str(cfg.get("default_interface", "")),
             prefer_monitor=not enable,
             auto_select=bool(cfg.get("auto_select_adapter", True)),
@@ -684,10 +697,13 @@ def set_monitor_mode(enable: bool, iface_name: str | None = None, config: dict[s
                 _SESSION_MONITOR_IFACES.discard(target)
                 _SESSION_MONITOR_IFACES.discard(iface.name)
             get_logger().info("set_monitor_mode(%s): %s -> %s", desired_mode, target, iface.name)
-            print(f"[+] Интерфейс {iface.name} переведён в режим {desired_mode}.")
+            print(pick(
+                f"[+] Интерфейс {iface.name} переведён в режим {desired_mode}.",
+                f"[+] Interface {iface.name} switched to {desired_mode} mode.",
+            ))
             return iface.name
 
-    print(f"[*] Операция завершена для {target}.")
+    print(pick(f"[*] Операция завершена для {target}.", f"[*] Operation completed for {target}."))
     return target
 
 
@@ -696,7 +712,7 @@ def toggle_monitor_mode(iface_name: str | None = None, config: dict[str, Any] | 
     cfg = config or load_config()
     interfaces = list_wireless_interfaces()
     if not interfaces:
-        print("[!] Беспроводные Wi-Fi адаптеры не обнаружены.")
+        print(pick("[!] Беспроводные Wi-Fi адаптеры не обнаружены.", "[!] No wireless Wi-Fi adapters detected."))
         return None
 
     target_iface: WirelessInterface | None = None
@@ -704,7 +720,7 @@ def toggle_monitor_mode(iface_name: str | None = None, config: dict[str, Any] | 
         target_iface = next((i for i in interfaces if i.name == iface_name), None)
     else:
         chosen_name = choose_interface(
-            prompt="Выберите адаптер для переключения режима",
+            prompt=pick("Выберите адаптер для переключения режима", "Select adapter to toggle mode"),
             config_default=str(cfg.get("default_interface", "")),
             prefer_monitor=True,
             auto_select=bool(cfg.get("auto_select_adapter", True)),
@@ -712,7 +728,7 @@ def toggle_monitor_mode(iface_name: str | None = None, config: dict[str, Any] | 
         target_iface = next((i for i in interfaces if i.name == chosen_name), None)
 
     if target_iface is None:
-        print(f"[!] Интерфейс '{iface_name}' не найден.")
+        print(pick(f"[!] Интерфейс '{iface_name}' не найден.", f"[!] Interface '{iface_name}' not found."))
         return None
 
     is_currently_monitor = target_iface.mode == "monitor"
@@ -759,7 +775,10 @@ def restore_managed_interfaces(config: dict[str, Any] | None = None, interactive
         restore_ifaces = True
         if interactive:
             joined = ", ".join(active_monitors)
-            answer = input(f"[?] Вернуть адаптер(ы) {joined} в обычный режим managed перед выходом? (Y/n): ").strip().lower()
+            answer = input(pick(
+                f"[?] Вернуть адаптер(ы) {joined} в обычный режим managed перед выходом? (Y/n): ",
+                f"[?] Restore adapter(s) {joined} back to managed mode before exit? (Y/n): ",
+            )).strip().lower()
             restore_ifaces = answer not in {"n", "no", "н", "нет"}
 
         if restore_ifaces:
@@ -772,7 +791,10 @@ def restore_managed_interfaces(config: dict[str, Any] | None = None, interactive
         if _is_network_manager_inactive():
             do_restore_net = True
             if interactive:
-                ans = input("[?] Перезапустить службу NetworkManager для восстановления Wi-Fi? (Y/n): ").strip().lower()
+                ans = input(pick(
+                    "[?] Перезапустить службу NetworkManager для восстановления Wi-Fi? (Y/n): ",
+                    "[?] Restart NetworkManager service to restore Wi-Fi? (Y/n): ",
+                )).strip().lower()
                 do_restore_net = ans not in {"n", "no", "н", "нет"}
             if do_restore_net:
                 run_bash("monitor", "restore", quiet=True)
@@ -817,7 +839,7 @@ def parse_airodump_csv(csv_path: Path) -> list[WifiNetwork]:
             except ValueError:
                 beacons = 0
             raw_essid = ",".join(row[13:-1]) if len(row) >= 15 else row[13]
-            essid = raw_essid.strip() or "<скрытая сеть>"
+            essid = raw_essid.strip() or pick("<скрытая сеть>", "<hidden>")
 
             # Пропускаем некорректный канал -1, если встретился без данных
             if channel == "-1":
@@ -1017,7 +1039,7 @@ def scan_wifi_networks(
         run_interruptible_scan(
             cmd,
             duration_sec=scan_time,
-            label=f"Сканирование Wi-Fi на {iface} ({scan_band})",
+            label=pick(f"Сканирование Wi-Fi на {iface} ({scan_band})", f"Scanning Wi-Fi on {iface} ({scan_band})"),
             capture_stdout=False,
         )
         csv_file = Path(f"{prefix}-01.csv")

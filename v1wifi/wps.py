@@ -84,7 +84,8 @@ def parse_wash_output(raw_output: str) -> list[WpsTarget]:
                 rssi = int(item.get("rssi", -100))
                 wps_ver = str(item.get("wps_version", "?"))
                 locked = bool(item.get("wps_locked", False))
-                essid = str(item.get("essid", "<скрытая сеть>")) or "<скрытая сеть>"
+                hidden_lbl = pick("<скрытая сеть>", "<hidden>")
+                essid = str(item.get("essid", hidden_lbl)) or hidden_lbl
                 by_bssid[bssid] = WpsTarget(
                     bssid=bssid,
                     channel=channel,
@@ -129,7 +130,10 @@ def analyze_pixie_output(output: str) -> tuple[str, str, str, str]:
             "MISSING_PIXIEWPS",
             "",
             "",
-            "Не установлена утилита pixiewps (необходима для расчёта WPS PIN).",
+            pick(
+                "Не установлена утилита pixiewps (необходима для расчёта WPS PIN).",
+                "pixiewps utility is not installed (required to compute WPS PIN).",
+            ),
         )
 
     pin_match = PIN_RE.search(output)
@@ -141,19 +145,22 @@ def analyze_pixie_output(output: str) -> tuple[str, str, str, str]:
             "VULNERABLE",
             pin,
             psk,
-            "Точка доступа уязвима к Pixie Dust. Рекомендуется отключить WPS в настройках роутера.",
+            pick(
+                "Точка доступа уязвима к Pixie Dust. Рекомендуется отключить WPS в настройках роутера.",
+                "Access point is vulnerable to Pixie Dust. Disable WPS in router settings.",
+            ),
         )
 
     if "ap locked" in lowered or "wps lock" in lowered:
-        return ("LOCKED", "", "", "WPS заблокирован точкой доступа (rate-limiting / lock).")
+        return ("LOCKED", "", "", pick("WPS заблокирован точкой доступа (rate-limiting / lock).", "WPS locked by access point (rate-limiting / lock)."))
 
     if "not vulnerable" in lowered or "wps pin not found" in lowered or "pixiewps failed" in lowered:
-        return ("NOT_VULNERABLE", "", "", "Уязвимость Pixie Dust не подтвердилась.")
+        return ("NOT_VULNERABLE", "", "", pick("Уязвимость Pixie Dust не подтвердилась.", "Pixie Dust vulnerability not confirmed."))
 
     if "timeout" in lowered or "failed to associate" in lowered:
-        return ("TIMEOUT", "", "", "Таймаут обмена кадрами WPS или слабый сигнал.")
+        return ("TIMEOUT", "", "", pick("Таймаут обмена кадрами WPS или слабый сигнал.", "WPS frame exchange timeout or weak signal."))
 
-    return ("INCONCLUSIVE", "", "", "Не удалось однозначно определить статус (проверьте сигнал/параметры).")
+    return ("INCONCLUSIVE", "", "", pick("Не удалось однозначно определить статус (проверьте сигнал/параметры).", "Inconclusive result (check signal/parameters)."))
 
 
 def scan_wps_targets(iface: str, duration: int, band: str = "") -> list[WpsTarget]:
@@ -162,7 +169,7 @@ def scan_wps_targets(iface: str, duration: int, band: str = "") -> list[WpsTarge
     _, stdout_data, _ = run_interruptible_scan(
         cmd,
         duration_sec=duration,
-        label=f"Поиск WPS-сетей (wash) на {iface}",
+        label=pick(f"Поиск WPS-сетей (wash) на {iface}", f"Scanning WPS networks (wash) on {iface}"),
         capture_stdout=True,
     )
     return parse_wash_output(stdout_data)
@@ -176,10 +183,13 @@ def run_pixie_check(iface: str, target: WpsTarget, timeout_sec: int, tool: str) 
             essid=target.essid,
             channel=target.channel,
             status="LOCKED",
-            details="WPS помечен как заблокированный на уровне маяков (пропущено).",
+            details=pick("WPS помечен как заблокированный на уровне маяков (пропущено).", "WPS flagged as locked in beacons (skipped)."),
         )
 
-    print(f"\n[*] Проверка {target.essid} ({target.bssid}, CH {target.channel})...")
+    print(pick(
+        f"\n[*] Проверка {target.essid} ({target.bssid}, CH {target.channel})...",
+        f"\n[*] Checking {target.essid} ({target.bssid}, CH {target.channel})...",
+    ))
     cmd = build_bash_command("pixie_check", iface, target.bssid, target.channel, str(timeout_sec), tool)
 
     _, out_text, err_text = run_interruptible_scan(
@@ -191,15 +201,18 @@ def run_pixie_check(iface: str, target: WpsTarget, timeout_sec: int, tool: str) 
 
     combined = f"{out_text}\n{err_text}"
     status, pin, psk, details = analyze_pixie_output(combined)
-    print(f"    -> Статус: {status} | {details}")
+    print(f"    -> {pick('Статус', 'Status')}: {status} | {details}")
     if status == "VULNERABLE":
         send_desktop_notification(
             "V1Wifi WPS Alert",
-            f"Найдена уязвимость Pixie Dust: {target.essid} ({target.bssid})",
+            pick(
+                f"Найдена уязвимость Pixie Dust: {target.essid} ({target.bssid})",
+                f"Pixie Dust vulnerability found: {target.essid} ({target.bssid})",
+            ),
             urgency="critical",
         )
     if pin:
-        print(f"    -> Восстановленный WPS PIN: {pin}")
+        print(f"    -> {pick('Восстановленный WPS PIN', 'Recovered WPS PIN')}: {pin}")
     if psk:
         print(f"    -> WPA PSK: {psk}")
 
@@ -239,25 +252,28 @@ def _save_report(results: list[PixieAuditResult], reports_dir_name: str) -> None
         "results": [asdict(r) for r in results],
     }
     report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(f"\n[+] Отчёт сохранён: {report_path}")
+    print(pick(f"\n[+] Отчёт сохранён: {report_path}", f"\n[+] Report saved: {report_path}"))
 
 
 def _check_wps_tooling() -> bool:
     """Проверяет наличие wash, reaver/bully и pixiewps."""
     missing: list[str] = []
     if not shutil.which("wash"):
-        missing.append("wash (пакет reaver)")
+        missing.append(pick("wash (пакет reaver)", "wash (reaver package)"))
     if not shutil.which("reaver") and not shutil.which("bully"):
-        missing.append("reaver или bully")
+        missing.append(pick("reaver или bully", "reaver or bully"))
 
     if missing:
-        print(f"[!] Отсутствуют необходимые утилиты: {', '.join(missing)}.")
+        print(pick(
+            f"[!] Отсутствуют необходимые утилиты: {', '.join(missing)}.",
+            f"[!] Missing required utilities: {', '.join(missing)}.",
+        ))
         return False
 
     if not shutil.which("pixiewps"):
-        print("[!] Внимание: утилита 'pixiewps' не найдена в системе.")
-        print("    Без неё расчёт уязвимости Pixie Dust не выполнится.")
-        print("    Установка: sudo pacman -S pixiewps  |  sudo apt install pixiewps\n")
+        print(pick("[!] Внимание: утилита 'pixiewps' не найдена в системе.", "[!] Warning: 'pixiewps' utility not found."))
+        print(pick("    Без неё расчёт уязвимости Pixie Dust не выполнится.", "    Pixie Dust calculation will not run without it."))
+        print(pick("    Установка: sudo pacman -S pixiewps  |  sudo apt install pixiewps\n", "    Install:   sudo pacman -S pixiewps  |  sudo apt install pixiewps\n"))
     return True
 
 
@@ -328,31 +344,34 @@ def main() -> None:
     if choice == "a":
         unlocked = [t for t in targets if not t.locked]
         if not unlocked:
-            print("[!] Все обнаруженные WPS-сети заблокированы (Locked).")
+            print(pick("[!] Все обнаруженные WPS-сети заблокированы (Locked).", "[!] All discovered WPS networks are locked."))
             return
-        print(f"[*] Запуск автопроверки для {len(unlocked)} незаблокированных сетей...")
+        print(pick(
+            f"[*] Запуск автопроверки для {len(unlocked)} незаблокированных сетей...",
+            f"[*] Running auto-check for {len(unlocked)} unlocked networks...",
+        ))
         for target in unlocked:
             results.append(run_pixie_check(iface, target, timeout_sec, tool))
     elif choice == "m":
-        bssid = prompt_with_default("Введите BSSID точки доступа", str(config.get("default_target_bssid", ""))).upper()
+        bssid = prompt_with_default(pick("Введите BSSID точки доступа", "Enter AP BSSID"), str(config.get("default_target_bssid", ""))).upper()
         if not is_valid_mac(bssid):
-            print("[!] Неверный формат BSSID.")
+            print(pick("[!] Неверный формат BSSID.", "[!] Invalid BSSID format."))
             return
-        channel = prompt_with_default("Введите канал сети", str(config.get("default_channel", "")))
+        channel = prompt_with_default(pick("Введите канал сети", "Enter network channel"), str(config.get("default_channel", "")))
         if not is_valid_channel(channel):
-            print("[!] Некорректный номер канала.")
+            print(pick("[!] Некорректный номер канала.", "[!] Invalid channel number."))
             return
         manual = WpsTarget(bssid=bssid, channel=channel, rssi=0, wps_version="?", locked=False, essid="manual-target")
         results.append(run_pixie_check(iface, manual, timeout_sec, tool))
     else:
         idx = parse_int_in_range(choice, 1, len(targets))
         if idx is None:
-            print("[!] Неверный выбор.")
+            print(pick("[!] Неверный выбор.", "[!] Invalid choice."))
             return
         results.append(run_pixie_check(iface, targets[idx - 1], timeout_sec, tool))
 
     if results:
-        print("\n=== Итоги проверки Pixie Dust ===")
+        print(pick("\n=== Итоги проверки Pixie Dust ===", "\n=== Pixie Dust Check Summary ==="))
         for res in results:
             print(f" - {res.bssid} ({res.essid}, CH {res.channel}): {res.status} — {res.details}")
         _save_report(results, reports_dir_name)

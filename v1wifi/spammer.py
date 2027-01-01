@@ -52,7 +52,7 @@ def main() -> None:
     ssid_prefix = ""
     if mode == "1":
         selected = choose_target_network(iface, allow_all=False, allow_manual=False)
-        if selected is not None and selected.essid != "<скрытая сеть>":
+        if selected is not None and selected.essid not in {"<скрытая сеть>", "<hidden>"}:
             ssid_prefix = selected.essid[:24]
             print(pick(f"[+] Выбран базовый SSID: {ssid_prefix}", f"[+] Selected base SSID: {ssid_prefix}"))
 
