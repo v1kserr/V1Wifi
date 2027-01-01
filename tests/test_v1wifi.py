@@ -405,10 +405,10 @@ class V1WifiModulesTests(unittest.TestCase):
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             try:
                 with patch("v1wifi.web_report.check_for_updates") as mock_upd:
-                    mock_upd.return_value = updater.UpdateStatus("2.0.0", "2.0.0", False, "release", "", True, "актуальная")
+                    mock_upd.return_value = updater.UpdateStatus(main.__version__, main.__version__, False, "release", "", True, "актуальная")
                     state_raw = opener.open(f"http://127.0.0.1:{port}/api/state").read().decode("utf-8")
                     state = json.loads(state_raw)
-                    self.assertEqual(state["version"], "2.0.0")
+                    self.assertEqual(state["version"], main.__version__)
 
                     # POST без токена должен вернуть 403
                     bad_req = urllib.request.Request(
