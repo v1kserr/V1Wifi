@@ -13,6 +13,7 @@ from v1wifi.core import (
     scan_wifi_networks,
     warn_if_unsupported_band,
 )
+from v1wifi.i18n import pick
 from v1wifi.ui import CYAN, GRAY, GREEN, WHITE, YELLOW, print_gradient_banner, style
 
 BANNER = r'''
@@ -72,31 +73,37 @@ def recommend_channels(stats: list[ChannelStats]) -> tuple[list[int], list[int]]
 def print_channel_report(stats: list[ChannelStats]) -> None:
     """Печатает гистограмму загруженности каналов и рекомендации по выбору канала."""
     if not stats:
-        print("[!] Нет данных по каналам (сети не найдены).")
+        print(pick("[!] Нет данных по каналам (сети не найдены).", "[!] No channel data (no networks found)."))
         return
 
     max_aps = max(item.ap_count for item in stats) or 1
-    print("\nЗагруженность каналов:")
-    print(f"{'CH':<4} {'Диапазон':<9} {'AP':<4} {'Клиенты':<8} {'Макс PWR':<9} {'График'}")
+    print(pick("\nЗагруженность каналов:", "\nChannel Load:"))
+    print(f"{'CH':<4} {pick('Диапазон', 'Band'):<9} {'AP':<4} {pick('Клиенты', 'Clients'):<8} {pick('Макс PWR', 'Max PWR'):<9} {pick('График', 'Graph')}")
     print("-" * 64)
 
     for item in stats:
-        band_label = "2.4 ГГц" if item.channel <= 14 else "5 ГГц"
+        band_label = pick("2.4 ГГц", "2.4 GHz") if item.channel <= 14 else pick("5 ГГц", "5 GHz")
         bar_len = max(1, round((item.ap_count / max_aps) * 20))
         color = GREEN if item.ap_count <= 2 else (YELLOW if item.ap_count <= 5 else CYAN)
         bar = style("█" * bar_len, color)
         print(f"{item.channel:<4} {band_label:<9} {item.ap_count:<4} {item.client_count:<8} {item.max_power:<9} {bar}")
 
     best_24, best_5 = recommend_channels(stats)
-    print(style("\nРекомендуемые наименее загруженные каналы:", WHITE))
-    print(f"  ● 2.4 ГГц (непересекающиеся 1/6/11): {', '.join(str(c) for c in best_24)}")
-    print(f"  ● 5 ГГц                            : {', '.join(str(c) for c in best_5)}")
-    print(style("  (совет: для 2.4 ГГц лучше выбирать 1, 6 или 11, чтобы избежать перекрытия)", GRAY))
+    print(style(pick("\nРекомендуемые наименее загруженные каналы:", "\nRecommended least-congested channels:"), WHITE))
+    print(f"  ● {pick('2.4 ГГц (непересекающиеся 1/6/11)', '2.4 GHz (non-overlapping 1/6/11)')}: {', '.join(str(c) for c in best_24)}")
+    print(f"  ● {pick('5 ГГц', '5 GHz'):<35}: {', '.join(str(c) for c in best_5)}")
+    print(style(pick(
+        "  (совет: для 2.4 ГГц лучше выбирать 1, 6 или 11, чтобы избежать перекрытия)",
+        "  (tip: prefer channels 1, 6 or 11 on 2.4 GHz to avoid overlap)",
+    ), GRAY))
 
 
 def main(band_override: str | None = None) -> None:
     """Сканирует эфир и строит отчёт по загруженности Wi-Fi каналов."""
-    print_gradient_banner(BANNER, "Анализатор загруженности каналов 2.4 / 5 ГГц")
+    print_gradient_banner(BANNER, pick(
+        "Анализатор загруженности каналов 2.4 / 5 ГГц",
+        "2.4 / 5 GHz Channel Congestion Analyzer",
+    ))
     config = load_config()
 
     iface = ensure_monitor_interface(config)
@@ -104,7 +111,10 @@ def main(band_override: str | None = None) -> None:
         return
 
     default_band = band_override or str(config.get("scan_band", "bg"))
-    band = prompt_with_default("Диапазон анализа (bg=2.4ГГц, a=5ГГц, abg=оба)", default_band).lower()
+    band = prompt_with_default(pick(
+        "Диапазон анализа (bg=2.4ГГц, a=5ГГц, abg=оба)",
+        "Scan band (bg=2.4GHz, a=5GHz, abg=both)",
+    ), default_band).lower()
     if band not in {"bg", "a", "abg"}:
         band = "bg"
     warn_if_unsupported_band(iface, band)

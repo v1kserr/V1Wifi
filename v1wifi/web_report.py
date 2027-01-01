@@ -408,10 +408,10 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
         <span>v1wifi</span>
       </a>
       <nav class="nav-links">
-        <a class="nav-link" href="#scanner">Сканер</a>
-        <a class="nav-link" href="#handshake">Handshake</a>
-        <a class="nav-link" href="#audit">Аудит</a>
-        <a class="nav-link" href="#files">Отчёты и Дампы</a>
+        <a id="nav-scanner" class="nav-link" href="#scanner">Сканер</a>
+        <a id="nav-handshake" class="nav-link" href="#handshake">Handshake</a>
+        <a id="nav-audit" class="nav-link" href="#audit">Аудит</a>
+        <a id="nav-files" class="nav-link" href="#files">Отчёты и Дампы</a>
       </nav>
     </div>
     <div class="nav-right">
@@ -466,19 +466,19 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
       <div class="telemetry-grid">
         <div class="subcard">
           <div class="metric-val mono" id="card-ifaces">0</div>
-          <div class="metric-lbl">Адаптеров</div>
+          <div id="lbl-ifaces" class="metric-lbl">Адаптеров</div>
         </div>
         <div class="subcard">
           <div class="metric-val mono" id="card-nets">0</div>
-          <div class="metric-lbl">Сетей в эфире</div>
+          <div id="lbl-nets" class="metric-lbl">Сетей в эфире</div>
         </div>
         <div class="subcard">
           <div class="metric-val mono" id="card-reports">0</div>
-          <div class="metric-lbl">Отчётов</div>
+          <div id="lbl-reports" class="metric-lbl">Отчётов</div>
         </div>
         <div class="subcard">
           <div class="metric-val mono" id="card-captures">0</div>
-          <div class="metric-lbl">Захватов</div>
+          <div id="lbl-captures" class="metric-lbl">Захватов</div>
         </div>
       </div>
     </div>
@@ -748,7 +748,15 @@ const UI_TEXT = {{
     scanBtn: '+ Сканировать эфир',
     topScan: '+ Скан',
     auditBtn: '>_ Запустить аудит',
-    chanBtn: 'Анализ каналов'
+    chanBtn: 'Анализ каналов',
+    navScanner: 'Сканер',
+    navHandshake: 'Handshake',
+    navAudit: 'Аудит',
+    navFiles: 'Отчёты и Дампы',
+    lblIfaces: 'Адаптеров',
+    lblNets: 'Сетей в эфире',
+    lblReports: 'Отчётов',
+    lblCaptures: 'Захватов'
   }},
   en: {{
     heroTitle: '802.11 Wi-Fi audit, Handshake capture and clean diagnostics without visual clutter.',
@@ -756,7 +764,15 @@ const UI_TEXT = {{
     scanBtn: '+ Scan Wi-Fi',
     topScan: '+ Scan',
     auditBtn: '>_ Run Audit',
-    chanBtn: 'Channel Load'
+    chanBtn: 'Channel Load',
+    navScanner: 'Scanner',
+    navHandshake: 'Handshake',
+    navAudit: 'Audit',
+    navFiles: 'Reports & Captures',
+    lblIfaces: 'Adapters',
+    lblNets: 'Networks',
+    lblReports: 'Reports',
+    lblCaptures: 'Captures'
   }}
 }};
 
@@ -787,6 +803,14 @@ function applyThemeAndLang(s) {{
   document.getElementById('btn-top-scan').textContent = txt.topScan;
   document.getElementById('btn-hero-audit').textContent = txt.auditBtn;
   document.getElementById('btn-hero-channels').textContent = txt.chanBtn;
+  document.getElementById('nav-scanner').textContent = txt.navScanner;
+  document.getElementById('nav-handshake').textContent = txt.navHandshake;
+  document.getElementById('nav-audit').textContent = txt.navAudit;
+  document.getElementById('nav-files').textContent = txt.navFiles;
+  document.getElementById('lbl-ifaces').textContent = txt.lblIfaces;
+  document.getElementById('lbl-nets').textContent = txt.lblNets;
+  document.getElementById('lbl-reports').textContent = txt.lblReports;
+  document.getElementById('lbl-captures').textContent = txt.lblCaptures;
 }}
 
 function renderAll() {{

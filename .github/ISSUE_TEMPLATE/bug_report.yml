@@ -1,0 +1,37 @@
+name: Bug Report / Сообщение об ошибке
+description: Сообщить о баге, зависании или проблеме с Wi-Fi адаптером
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Спасибо за отчёт! Укажите модель адаптера и дистрибутив — это ускорит исправление.
+  - type: input
+    id: distro
+    attributes:
+      label: Дистрибутив Linux / Distro
+      placeholder: "Arch Linux / Kali 2026 / Ubuntu 24.04"
+    validations:
+      required: true
+  - type: input
+    id: adapter
+    attributes:
+      label: Wi-Fi адаптер и чипсет / Adapter & chipset
+      placeholder: "TP-Link TL-WN722N (AR9271) / MT7601U / rtw88_8821ce"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: Описание ошибки и шаги воспроизведения / Steps to reproduce
+      placeholder: "Что запускали, что ожидали и что произошло?"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Вывод `v1wifi --check` или `reports/v1wifi.log`
+      render: text
+    validations:
+      required: false

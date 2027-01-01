@@ -26,6 +26,7 @@ from v1wifi.core import (
     run_bash,
     send_desktop_notification,
 )
+from v1wifi.i18n import pick
 from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, RED, WHITE, YELLOW, print_box, print_gradient_banner, style
 
 BANNER = r'''
@@ -384,7 +385,10 @@ def run_smart_handshake_capture(
 def _prompt_wordlist_and_audit(cap_path: Path, bssid: str = "") -> None:
     """Запрашивает путь к словарю у пользователя и запускает проверку пароля по списку."""
     default_wl = "/usr/share/wordlists/rockyou.txt" if Path("/usr/share/wordlists/rockyou.txt").is_file() else ""
-    raw_wl = prompt_with_default("Укажите путь к файлу со словарём паролей (Enter — пропустить)", default_wl)
+    raw_wl = prompt_with_default(pick(
+        "Укажите путь к файлу со словарём паролей (Enter — пропустить)",
+        "Enter path to password wordlist file (Enter to skip)",
+    ), default_wl)
     if not raw_wl:
         return
     wl_path = Path(raw_wl).expanduser()
@@ -397,7 +401,10 @@ def _prompt_wordlist_and_audit(cap_path: Path, bssid: str = "") -> None:
 
 def _run_deauth_capture_clean_bruteforce(config: dict[str, object], captures_dir: Path) -> None:
     """Полный цикл: выбор сети по № -> перехват с deauth -> очистка wpaclean -> проверка по словарю."""
-    print(style("[!] Используйте данный режим только для проверки пароля собственной Wi-Fi сети.\n", YELLOW))
+    print(style(pick(
+        "[!] Используйте данный режим только для проверки пароля собственной Wi-Fi сети.\n",
+        "[!] Use this mode only to test password strength on your own Wi-Fi network.\n",
+    ), YELLOW))
     iface = ensure_monitor_interface(config)
     if not iface:
         return
@@ -408,20 +415,23 @@ def _run_deauth_capture_clean_bruteforce(config: dict[str, object], captures_dir
 
     channel = net.channel
     while not is_valid_channel(channel):
-        channel = prompt_with_default("Введите канал сети (1-14 или 32-177)", "1")
+        channel = prompt_with_default(pick("Введите канал сети (1-14 или 32-177)", "Enter channel (1-14 or 32-177)"), "1")
 
     client_mac = ""
     if net.clients:
-        print(f"\nКлиенты в сети {net.essid}:")
-        print("  [0] Все клиенты (broadcast)")
+        print(pick(f"\nКлиенты в сети {net.essid}:", f"\nClients on {net.essid}:"))
+        print(f"  [0] {pick('Все клиенты (broadcast)', 'All clients (broadcast)')}")
         for idx, cl in enumerate(net.clients, start=1):
             print(f"  [{idx}] {cl.mac} (PWR={cl.power})")
-        raw_cl = prompt_with_default("Выберите клиента для деаутентификации", "0")
+        raw_cl = prompt_with_default(pick("Выберите клиента для деаутентификации", "Select client for deauth"), "0")
         c_idx = parse_int_in_range(raw_cl, 1, len(net.clients))
         if c_idx is not None:
             client_mac = net.clients[c_idx - 1].mac
 
-    raw_dur = prompt_with_default("Таймаут ожидания handshake в сек (0 = до поимки/Enter)", "45")
+    raw_dur = prompt_with_default(pick(
+        "Таймаут ожидания handshake в сек (0 = до поимки/Enter)",
+        "Handshake wait timeout in sec (0 = until captured/Enter)",
+    ), "45")
     duration = parse_int_in_range(raw_dur, 0, 3600) or 0
 
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -438,37 +448,43 @@ def _run_deauth_capture_clean_bruteforce(config: dict[str, object], captures_dir
         client_mac=client_mac,
     )
     if res is None or not res.valid:
-        print(style("[!] Полный handshake не зафиксирован — очистка и проверка по словарю пропущены.", RED))
+        print(style(pick(
+            "[!] Полный handshake не зафиксирован — очистка и проверка по словарю пропущены.",
+            "[!] Full handshake not captured — cleaning and wordlist check skipped.",
+        ), RED))
         return
 
-    print(style("\n[*] Шаг 2: Очистка handshake (wpaclean)...", CYAN))
+    print(style(pick("\n[*] Шаг 2: Очистка handshake (wpaclean)...", "\n[*] Step 2: Cleaning handshake (wpaclean)..."), CYAN))
     cleaned_ok, clean_path, clean_msg = clean_handshake_file(res.path, bssid=net.bssid)
     print(f"    {clean_msg}")
     target_for_audit = clean_path if cleaned_ok else res.path
 
-    print(style("\n[*] Шаг 3: Проверка пароля по словарю (aircrack-ng)...", CYAN))
+    print(style(pick("\n[*] Шаг 3: Проверка пароля по словарю (aircrack-ng)...", "\n[*] Step 3: Wordlist password check (aircrack-ng)..."), CYAN))
     _prompt_wordlist_and_audit(target_for_audit, bssid=net.bssid)
 
 
 def main() -> None:
     """Меню захвата, очистки (wpaclean), конвертации и проверки пароля по словарю."""
-    print_gradient_banner(BANNER, "Захват, очистка (wpaclean) и аудит пароля Handshake / PMKID")
+    print_gradient_banner(BANNER, pick(
+        "Захват, очистка (wpaclean) и аудит пароля Handshake / PMKID",
+        "Capture, Clean (wpaclean) & Wordlist Audit for Handshake / PMKID",
+    ))
     config = load_config()
     captures_dir = ensure_dir(str(config.get("captures_dir", "captures")))
 
     rows = [
-        f"{style('[1]', MAGENTA)}  Перехват Handshake (Deauth) + Очистка + Проверка по словарю",
-        f"{style('[2]', MAGENTA)}  Обычный захват Handshake (airodump-ng + выбор сети по №)",
-        f"{style('[3]', MAGENTA)}  Захват PMKID / EAPOL через hcxdumptool",
-        f"{style('[4]', MAGENTA)}  Проверить целостность .cap / .pcapng в captures/",
-        f"{style('[5]', MAGENTA)}  Очистить существующий .cap от лишних пакетов (wpaclean)",
-        f"{style('[6]', MAGENTA)}  Проверить существующий .cap по словарю паролей (aircrack-ng)",
-        f"{style('[7]', MAGENTA)}  Конвертировать .cap / .pcapng в .hc22000 (hcxpcapngtool)",
+        f"{style('[1]', MAGENTA)}  {pick('Перехват Handshake (Deauth) + Очистка + Проверка по словарю', 'Capture Handshake (Deauth) + Clean + Wordlist Audit')}",
+        f"{style('[2]', MAGENTA)}  {pick('Обычный захват Handshake (airodump-ng + выбор сети по №)', 'Passive Handshake Capture (airodump-ng + numbered pick)')}",
+        f"{style('[3]', MAGENTA)}  {pick('Захват PMKID / EAPOL через hcxdumptool', 'Capture PMKID / EAPOL via hcxdumptool')}",
+        f"{style('[4]', MAGENTA)}  {pick('Проверить целостность .cap / .pcapng в captures/', 'Verify .cap / .pcapng files in captures/')}",
+        f"{style('[5]', MAGENTA)}  {pick('Очистить существующий .cap от лишних пакетов (wpaclean)', 'Clean existing .cap file (wpaclean)')}",
+        f"{style('[6]', MAGENTA)}  {pick('Проверить существующий .cap по словарю паролей (aircrack-ng)', 'Audit existing .cap against wordlist (aircrack-ng)')}",
+        f"{style('[7]', MAGENTA)}  {pick('Конвертировать .cap / .pcapng в .hc22000 (hcxpcapngtool)', 'Convert .cap / .pcapng to .hc22000 (hcxpcapngtool)')}",
         "---",
-        f"{style('[0]', GRAY)}  Назад",
+        f"{style('[0]', GRAY)}  {pick('Назад', 'Back')}",
     ]
     print_box("HANDSHAKE / CLEAN / WORDLIST AUDIT", rows, width=76, border_color=CYAN)
-    choice = input(style("\n❯ Выберите действие [1]: ", CYAN)).strip() or "1"
+    choice = input(style(pick("\n❯ Выберите действие [1]: ", "\n❯ Select action [1]: "), CYAN)).strip() or "1"
 
     if choice == "0":
         return

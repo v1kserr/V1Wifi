@@ -130,3 +130,9 @@ def tr(key: str, lang: str | None = None, **kwargs: Any) -> str:
     code = normalize_language(lang) if lang else get_language()
     template = TRANSLATIONS.get(code, TRANSLATIONS["ru"]).get(key) or TRANSLATIONS["ru"].get(key, key)
     return template.format(**kwargs) if kwargs else template
+
+
+def pick(ru_text: str, en_text: str, lang: str | None = None) -> str:
+    """Возвращает русскую или английскую строку согласно активному языку в config.json."""
+    code = normalize_language(lang) if lang else get_language()
+    return en_text if code == "en" else ru_text

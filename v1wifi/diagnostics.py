@@ -20,6 +20,7 @@ from v1wifi.core import (
     prompt_with_default,
     run_bash,
 )
+from v1wifi.i18n import pick
 from v1wifi.settings import main as edit_settings_menu
 from v1wifi.ui import CYAN, GRAY, MAGENTA, print_box, style
 from v1wifi.web_report import serve_and_open_dashboard
@@ -148,18 +149,18 @@ def main() -> None:
     """Меню диагностики адаптера, зависимостей, отчётов, настроек и сетевых утилит."""
     while True:
         rows = [
-            f"{style('[1]', MAGENTA)}  Показать состояние адаптеров (iw phy), rfkill и зависимостей",
-            f"{style('[2]', MAGENTA)}  Проверить поддержку инъекции пакетов (aireplay-ng --test)",
-            f"{style('[3]', MAGENTA)}  Сменить MAC-адрес адаптера (mac_spoof)",
-            f"{style('[4]', MAGENTA)}  Просмотр истории отчётов и логов (reports/)",
-            f"{style('[5]', MAGENTA)}  Открыть веб-портал отчётов и загрузок в браузере",
-            f"{style('[6]', MAGENTA)}  Настройки программы (config.json)",
+            f"{style('[1]', MAGENTA)}  {pick('Показать состояние адаптеров (iw phy), rfkill и зависимостей', 'Show adapter status (iw phy), rfkill and dependencies')}",
+            f"{style('[2]', MAGENTA)}  {pick('Проверить поддержку инъекции пакетов (aireplay-ng --test)', 'Test packet injection support (aireplay-ng --test)')}",
+            f"{style('[3]', MAGENTA)}  {pick('Сменить MAC-адрес адаптера (mac_spoof)', 'Spoof adapter MAC address (mac_spoof)')}",
+            f"{style('[4]', MAGENTA)}  {pick('Просмотр истории отчётов и логов (reports/)', 'View reports and logs history (reports/)')}",
+            f"{style('[5]', MAGENTA)}  {pick('Открыть веб-портал отчётов и загрузок в браузере', 'Open web dashboard & downloads in browser')}",
+            f"{style('[6]', MAGENTA)}  {pick('Настройки программы (config.json)', 'Program settings (config.json)')}",
             "---",
-            f"{style('[0]', GRAY)}  Назад",
+            f"{style('[0]', GRAY)}  {pick('Назад', 'Back')}",
         ]
         print()
-        print_box("ДИАГНОСТИКА И НАСТРОЙКИ", rows, width=74, border_color=CYAN)
-        choice = input(style("\n❯ Выберите действие: ", CYAN)).strip()
+        print_box(pick("ДИАГНОСТИКА И НАСТРОЙКИ", "DIAGNOSTICS & SETTINGS"), rows, width=74, border_color=CYAN)
+        choice = input(style(pick("\n❯ Выберите действие: ", "\n❯ Select action: "), CYAN)).strip()
         if choice == "1":
             print_system_status()
         elif choice == "2":

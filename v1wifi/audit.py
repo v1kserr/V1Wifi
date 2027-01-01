@@ -18,6 +18,7 @@ from v1wifi.core import (
     scan_wifi_networks,
     warn_if_unsupported_band,
 )
+from v1wifi.i18n import pick
 from v1wifi.oui import lookup_vendor
 from v1wifi.themes import get_theme_tokens
 from v1wifi.ui import CYAN, GREEN, RED, WHITE, YELLOW, print_gradient_banner, style
@@ -247,7 +248,10 @@ def export_audit_reports(entries: list[NetworkAuditEntry], reports_dir_name: str
 
 def main(band_override: str | None = None) -> None:
     """Сканирует сети, оценивает их безопасность и сохраняет отчёт в JSON/MD/HTML."""
-    print_gradient_banner(BANNER, "Аудит безопасности сетей и экспорт отчёта (HTML / Markdown)")
+    print_gradient_banner(BANNER, pick(
+        "Аудит безопасности сетей и экспорт отчёта (HTML / Markdown)",
+        "Wi-Fi Security Audit & Report Export (HTML / Markdown)",
+    ))
     config = load_config()
 
     iface = ensure_monitor_interface(config)
@@ -255,39 +259,48 @@ def main(band_override: str | None = None) -> None:
         return
 
     default_band = band_override or str(config.get("scan_band", "bg"))
-    band = prompt_with_default("Диапазон аудита (bg=2.4ГГц, a=5ГГц, abg=оба)", default_band).lower()
+    band = prompt_with_default(pick(
+        "Диапазон аудита (bg=2.4ГГц, a=5ГГц, abg=оба)",
+        "Audit band (bg=2.4GHz, a=5GHz, abg=both)",
+    ), default_band).lower()
     if band not in {"bg", "a", "abg"}:
         band = "bg"
     warn_if_unsupported_band(iface, band)
 
     networks = scan_wifi_networks(iface, band=band)
     if not networks:
-        print("[!] Сети не обнаружены.")
+        print(pick("[!] Сети не обнаружены.", "[!] No networks found."))
         return
 
     wps_targets: list[WpsTarget] = []
     if shutil.which("wash"):
-        check_wps = input("Проверить также наличие открытого WPS (через wash)? (Y/n): ").strip().lower()
+        check_wps = input(pick(
+            "Проверить также наличие открытого WPS (через wash)? (Y/n): ",
+            "Also check for open WPS (via wash)? (Y/n): ",
+        )).strip().lower()
         if check_wps not in {"n", "no", "н", "нет"}:
             wps_sec = int(config.get("wps_scan_seconds", 12))
             wps_targets = scan_wps_targets(iface, min(wps_sec, 12))
 
     entries = build_audit_entries(networks, wps_targets)
 
-    print("\nРезультаты аудита безопасности:")
-    print(f"{'РИСК':<9} {'BSSID':<18} {'CH':<4} {'ENC':<12} {'Вендор':<15} {'ESSID'}")
+    print(pick("\nРезультаты аудита безопасности:", "\nSecurity Audit Results:"))
+    print(f"{pick('РИСК', 'RISK'):<9} {'BSSID':<18} {'CH':<4} {'ENC':<12} {pick('Вендор', 'Vendor'):<15} {'ESSID'}")
     print("-" * 82)
     for e in entries:
         color = RED if e.risk in {"CRITICAL", "HIGH"} else (YELLOW if e.risk == "MEDIUM" else GREEN)
         print(f"{style(f'{e.risk:<9}', color)} {e.bssid:<18} {e.channel:<4} {e.encryption[:12]:<12} {e.vendor[:15]:<15} {e.essid}")
 
     json_p, md_p, html_p = export_audit_reports(entries, str(config.get("reports_dir", "reports")))
-    print(style("\n[+] Отчёты сохранены:", WHITE))
+    print(style(pick("\n[+] Отчёты сохранены:", "\n[+] Reports saved:"), WHITE))
     print(f"  ● JSON     : {json_p}")
     print(f"  ● Markdown : {md_p}")
     print(f"  ● HTML     : {html_p}")
 
-    open_web = input("\nОткрыть сайт с отчётами и скачиванием в браузере? (Y/n): ").strip().lower()
+    open_web = input(pick(
+        "\nОткрыть сайт с отчётами и скачиванием в браузере? (Y/n): ",
+        "\nOpen web portal with reports & downloads in browser? (Y/n): ",
+    )).strip().lower()
     if open_web not in {"n", "no", "н", "нет"}:
         serve_and_open_dashboard(block=True)
 

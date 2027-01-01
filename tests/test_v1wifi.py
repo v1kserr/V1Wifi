@@ -456,9 +456,19 @@ class V1WifiModulesTests(unittest.TestCase):
     def test_i18n_and_themes_catalog(self) -> None:
         self.assertEqual(i18n.tr("box_menu", "ru"), "ГЛАВНОЕ МЕНЮ")
         self.assertEqual(i18n.tr("box_menu", "en"), "MAIN MENU")
+        self.assertEqual(i18n.pick("Привет", "Hello", lang="ru"), "Привет")
+        self.assertEqual(i18n.pick("Привет", "Hello", lang="en"), "Hello")
         self.assertEqual(i18n.normalize_language("de"), "ru")
         self.assertEqual(themes.get_theme_tokens("oled_black")["bg"], "#000000")
         self.assertEqual(themes.get_theme_tokens("unknown_theme")["tag"], "WINTER CONCRETE")
+
+        # Проверяем, что все подмодули корректно работают в английской локали
+        with patch("v1wifi.i18n.get_language", return_value="en"), \
+             patch("builtins.input", return_value="0"), \
+             redirect_stdout(io.StringIO()) as buf:
+            import v1wifi.monitor as mon
+            mon.main()
+        self.assertIn("MONITOR MODE", buf.getvalue())
 
     def test_installer_interactive_menu_statuses_and_steps(self) -> None:
         install_script = core.PROJECT_ROOT / "install.sh"

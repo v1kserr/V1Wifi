@@ -19,6 +19,8 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import Any
 
+from v1wifi.i18n import pick
+
 # Корневая директория проекта (на уровень выше пакета v1wifi)
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 BASH_SCRIPT: Path = PROJECT_ROOT / "bash.sh"
@@ -381,7 +383,10 @@ def warn_if_unsupported_band(iface_name: str, band: str) -> None:
         return
     caps = get_phy_capabilities(iface_name)
     if caps is not None and not caps.supports_5ghz:
-        print(f"[!] Предупреждение: адаптер {iface_name} ({caps.phy_name}) не поддерживает диапазон 5 ГГц.")
+        print(pick(
+            f"[!] Предупреждение: адаптер {iface_name} ({caps.phy_name}) не поддерживает диапазон 5 ГГц.",
+            f"[!] Warning: adapter {iface_name} ({caps.phy_name}) does not support 5 GHz band.",
+        ))
 
 
 def list_wireless_interfaces() -> list[WirelessInterface]:
@@ -469,12 +474,12 @@ def build_bash_command(func_name: str, *args: str) -> list[str]:
 def run_bash(func_name: str, *args: str, quiet: bool = False) -> int:
     """Выполняет функцию из bash.sh с обработкой Ctrl+C и ошибок."""
     if not BASH_SCRIPT.is_file():
-        print(f"[!] Не найден файл скрипта: {BASH_SCRIPT}")
+        print(pick(f"[!] Не найден файл скрипта: {BASH_SCRIPT}", f"[!] Script not found: {BASH_SCRIPT}"))
         return 1
 
     cmd = build_bash_command(func_name, *args)
     if not quiet:
-        print("\nЗапуск...")
+        print(pick("\nЗапуск...", "\nStarting..."))
     get_logger().info("run_bash: %s %s", func_name, " ".join(args))
     if func_name == "monitor" and args and args[0] in {"3", "kill"}:
         global _SESSION_KILLED_SERVICES
@@ -484,11 +489,11 @@ def run_bash(func_name: str, *args: str, quiet: bool = False) -> int:
         return completed.returncode
     except KeyboardInterrupt:
         get_logger().info("run_bash interrupted by user: %s", func_name)
-        print("\nОстановлено пользователем.")
+        print(pick("\nОстановлено пользователем.", "\nStopped by user."))
         return 0
     except subprocess.CalledProcessError as exc:
         get_logger().warning("run_bash failed (%s): exit=%s", func_name, exc.returncode)
-        print(f"\n[!] Скрипт завершился с кодом ошибки: {exc.returncode}")
+        print(pick(f"\n[!] Скрипт завершился с кодом ошибки: {exc.returncode}", f"\n[!] Script exited with error code: {exc.returncode}"))
         return exc.returncode
 
 
@@ -519,7 +524,7 @@ def _pick_preferred_interface(
 
 
 def choose_interface(
-    prompt: str = "Выберите адаптер",
+    prompt: str = "",
     config_default: str = "",
     prefer_monitor: bool | None = None,
     auto_select: bool = False,
@@ -527,17 +532,21 @@ def choose_interface(
     """Определяет доступные адаптеры, при auto_select=True выбирает лучший автоматически."""
     interfaces = list_wireless_interfaces()
     best = _pick_preferred_interface(interfaces, config_default, prefer_monitor)
+    prompt_lbl = prompt or pick("Выберите адаптер", "Select adapter")
 
     if auto_select and best is not None:
-        bus_tag = "USB" if best.is_usb else "встроенный"
-        print(f"[*] Автоопределение адаптера: {best.name} (mode={best.mode}, {bus_tag})")
+        bus_tag = "USB" if best.is_usb else pick("встроенный", "internal")
+        print(pick(
+            f"[*] Автоопределение адаптера: {best.name} (mode={best.mode}, {bus_tag})",
+            f"[*] Auto-detected adapter: {best.name} (mode={best.mode}, {bus_tag})",
+        ))
         return best.name
 
     suggested = best.name if best else config_default.strip()
     if interfaces:
-        print("\nДоступные беспроводные адаптеры:")
+        print(pick("\nДоступные беспроводные адаптеры:", "\nAvailable wireless adapters:"))
         for idx, iface in enumerate(interfaces, start=1):
-            bus = "USB" if iface.is_usb else "PCI/встроенный"
+            bus = "USB" if iface.is_usb else pick("PCI/встроенный", "PCI/internal")
             extra = [f"mode={iface.mode}", bus]
             if iface.mac:
                 extra.append(f"mac={iface.mac}")
@@ -546,16 +555,16 @@ def choose_interface(
             print(f"  [{idx}] {iface.name} ({', '.join(extra)})")
 
     while True:
-        raw = prompt_with_default(f"{prompt} (номер или имя)", suggested)
+        raw = prompt_with_default(f"{prompt_lbl} {pick('(номер или имя)', '(number or name)')}", suggested)
         if raw.isdigit() and interfaces:
             idx = int(raw)
             if 1 <= idx <= len(interfaces):
                 return interfaces[idx - 1].name
-            print(f"[!] Укажите номер от 1 до {len(interfaces)}.")
+            print(pick(f"[!] Укажите номер от 1 до {len(interfaces)}.", f"[!] Enter a number from 1 to {len(interfaces)}."))
             continue
         if is_valid_iface_name(raw):
             return raw
-        print("[!] Некорректное имя интерфейса.")
+        print(pick("[!] Некорректное имя интерфейса.", "[!] Invalid interface name."))
 
 
 def ensure_monitor_interface(config: dict[str, Any] | None = None) -> str | None:
@@ -568,7 +577,10 @@ def ensure_monitor_interface(config: dict[str, Any] | None = None) -> str | None
 
     interfaces = list_wireless_interfaces()
     if not interfaces:
-        print("[!] Беспроводные Wi-Fi адаптеры не обнаружены. Подключите адаптер и повторите попытку.")
+        print(pick(
+            "[!] Беспроводные Wi-Fi адаптеры не обнаружены. Подключите адаптер и повторите попытку.",
+            "[!] No wireless Wi-Fi adapters detected. Connect an adapter and retry.",
+        ))
         return None
 
     # Если в config.json явно задан default_interface и он существует — используем его
@@ -580,11 +592,14 @@ def ensure_monitor_interface(config: dict[str, Any] | None = None) -> str | None
         if already_monitor and (auto_select or len(already_monitor) == 1):
             chosen = _pick_preferred_interface(already_monitor, default_iface, prefer_monitor=True)
             if chosen:
-                print(f"[+] Обнаружен активный интерфейс мониторинга: {chosen.name}")
+                print(pick(
+                    f"[+] Обнаружен активный интерфейс мониторинга: {chosen.name}",
+                    f"[+] Active monitor interface detected: {chosen.name}",
+                ))
                 return chosen.name
 
         selected_name = choose_interface(
-            prompt="Выберите адаптер",
+            prompt=pick("Выберите адаптер", "Select adapter"),
             config_default=default_iface,
             prefer_monitor=True,
             auto_select=auto_select,
@@ -592,22 +607,29 @@ def ensure_monitor_interface(config: dict[str, Any] | None = None) -> str | None
 
     current = next((i for i in interfaces if i.name == selected_name), None)
     if current and current.mode == "monitor":
-        print(f"[+] Интерфейс {selected_name} уже работает в режиме monitor.")
+        print(pick(
+            f"[+] Интерфейс {selected_name} уже работает в режиме monitor.",
+            f"[+] Interface {selected_name} is already in monitor mode.",
+        ))
         return selected_name
 
     if not auto_monitor:
-        answer = input(f"[?] Интерфейс {selected_name} в режиме '{current.mode if current else '?'}'. Включить monitor? (Y/n): ").strip().lower()
+        prompt_mon = pick(
+            f"[?] Интерфейс {selected_name} в режиме '{current.mode if current else '?'}'. Включить monitor? (Y/n): ",
+            f"[?] Interface {selected_name} is in '{current.mode if current else '?'}' mode. Enable monitor? (Y/n): ",
+        )
+        answer = input(prompt_mon).strip().lower()
         if answer in {"n", "no", "н", "нет"}:
             return selected_name
 
     if auto_kill:
-        print("[*] Остановка конфликтующих процессов (airmon-ng check kill)...")
+        print(pick("[*] Остановка конфликтующих процессов (airmon-ng check kill)...", "[*] Stopping conflicting services (airmon-ng check kill)..."))
         run_bash("monitor", "3", quiet=True)
 
-    print(f"[*] Автоматическое включение режима мониторинга на {selected_name}...")
+    print(pick(f"[*] Автоматическое включение режима мониторинга на {selected_name}...", f"[*] Enabling monitor mode on {selected_name}..."))
     rc = run_bash("monitor", "1", selected_name, quiet=True)
     if rc != 0:
-        print("[!] Не удалось автоматически включить режим мониторинга.")
+        print(pick("[!] Не удалось автоматически включить режим мониторинга.", "[!] Failed to enable monitor mode."))
         return None
 
     # После airmon-ng start интерфейс может сменить имя (например wlan0 -> wlan0mon)
@@ -616,17 +638,17 @@ def ensure_monitor_interface(config: dict[str, Any] | None = None) -> str | None
         if iface.mode == "monitor" and (iface.name == selected_name or iface.name.startswith(selected_name)):
             _SESSION_MONITOR_IFACES.add(iface.name)
             get_logger().info("Monitor enabled: %s -> %s", selected_name, iface.name)
-            print(f"[+] Режим мониторинга активен: {iface.name}")
+            print(pick(f"[+] Режим мониторинга активен: {iface.name}", f"[+] Monitor mode active: {iface.name}"))
             return iface.name
 
     any_monitor = [i for i in updated if i.mode == "monitor"]
     if any_monitor:
         _SESSION_MONITOR_IFACES.add(any_monitor[0].name)
         get_logger().info("Monitor enabled: %s", any_monitor[0].name)
-        print(f"[+] Режим мониторинга активен: {any_monitor[0].name}")
+        print(pick(f"[+] Режим мониторинга активен: {any_monitor[0].name}", f"[+] Monitor mode active: {any_monitor[0].name}"))
         return any_monitor[0].name
 
-    print(f"[!] Предупреждение: не удалось подтвердить режим monitor, используется {selected_name}.")
+    print(pick(f"[!] Предупреждение: не удалось подтвердить режим monitor, используется {selected_name}.", f"[!] Warning: could not verify monitor mode, using {selected_name}."))
     return selected_name
 
 
@@ -943,8 +965,9 @@ def run_interruptible_scan(
                 break
 
             if is_tty:
-                hint = " [Enter — завершить скан]"
-                timer_txt = f"{elapsed}/{duration_sec}с" if duration_sec > 0 else f"{elapsed}с"
+                hint = pick(" [Enter — завершить скан]", " [Enter — finish scan]")
+                unit = pick("с", "s")
+                timer_txt = f"{elapsed}/{duration_sec}{unit}" if duration_sec > 0 else f"{elapsed}{unit}"
                 print(f"\r[*] {label}: {timer_txt}{hint}   ", end="", flush=True)
 
             if sys.stdin.isatty():
@@ -963,7 +986,7 @@ def run_interruptible_scan(
             print()
 
     if stopped_early:
-        print("[*] Скан завершён досрочно, обрабатываем собранные данные...")
+        print(pick("[*] Скан завершён досрочно, обрабатываем собранные данные...", "[*] Scan stopped early, processing captured data..."))
 
     stdout_data = ""
     stderr_data = ""
@@ -1005,8 +1028,9 @@ def print_networks_table(networks: list[WifiNetwork]) -> None:
     """Выводит нумерованную таблицу обнаруженных Wi-Fi сетей с производителем (OUI)."""
     from v1wifi.oui import lookup_vendor
 
-    print("\nОбнаруженные Wi-Fi сети:")
-    print(f"{'#':<3} {'BSSID':<18} {'CH':<4} {'PWR':<5} {'ENC':<12} {'CLT':<4} {'Вендор':<16} {'ESSID'}")
+    print(pick("\nОбнаруженные Wi-Fi сети:", "\nDiscovered Wi-Fi networks:"))
+    vendor_hdr = pick("Вендор", "Vendor")
+    print(f"{'#':<3} {'BSSID':<18} {'CH':<4} {'PWR':<5} {'ENC':<12} {'CLT':<4} {vendor_hdr:<16} {'ESSID'}")
     print("-" * 88)
     for idx, net in enumerate(networks, start=1):
         enc = f"{net.privacy} {net.cipher}".strip() or "OPEN"
@@ -1030,21 +1054,21 @@ def choose_target_network(
         if networks:
             print_networks_table(networks)
         else:
-            print("[!] Wi-Fi сети не обнаружены за время сканирования.")
+            print(pick("[!] Wi-Fi сети не обнаружены за время сканирования.", "[!] No Wi-Fi networks found during scan."))
 
         hints: list[str] = []
         if networks:
-            hints.append(f"1-{len(networks)} — выбрать сеть")
+            hints.append(f"1-{len(networks)} — {pick('выбрать сеть', 'select network')}")
         if allow_all:
-            hints.append("0 — все сети")
+            hints.append(f"0 — {pick('все сети', 'all networks')}")
         else:
-            hints.append("0 — отмена")
-        hints.append("r — повторить скан")
+            hints.append(f"0 — {pick('отмена', 'cancel')}")
+        hints.append(f"r — {pick('повторить скан', 'rescan')}")
         if allow_manual:
-            hints.append("m — ввести вручную")
+            hints.append(f"m — {pick('ввести вручную', 'manual input')}")
 
-        print("\nДействия: " + ", ".join(hints))
-        choice = input("Выберите номер сети: ").strip().lower()
+        print(pick("\nДействия: ", "\nActions: ") + ", ".join(hints))
+        choice = input(pick("Выберите номер сети: ", "Select network number: ")).strip().lower()
 
         if choice == "r":
             continue
@@ -1053,15 +1077,15 @@ def choose_target_network(
             return None
 
         if choice == "m" and allow_manual:
-            bssid = input("Введите BSSID (AA:BB:CC:DD:EE:FF): ").strip().upper()
+            bssid = input(pick("Введите BSSID (AA:BB:CC:DD:EE:FF): ", "Enter BSSID (AA:BB:CC:DD:EE:FF): ")).strip().upper()
             if not is_valid_mac(bssid):
-                print("[!] Неверный формат BSSID.")
+                print(pick("[!] Неверный формат BSSID.", "[!] Invalid BSSID format."))
                 continue
-            channel = input("Введите канал (1-14 или 32-177): ").strip()
+            channel = input(pick("Введите канал (1-14 или 32-177): ", "Enter channel (1-14 or 32-177): ")).strip()
             if not is_valid_channel(channel):
-                print("[!] Некорректный номер канала.")
+                print(pick("[!] Некорректный номер канала.", "[!] Invalid channel number."))
                 continue
-            essid = input("Введите название ESSID (необязательно): ").strip() or "<manual>"
+            essid = input(pick("Введите название ESSID (необязательно): ", "Enter ESSID (optional): ")).strip() or "<manual>"
             return WifiNetwork(
                 bssid=bssid,
                 channel=channel,
@@ -1078,4 +1102,4 @@ def choose_target_network(
             if 1 <= idx <= len(networks):
                 return networks[idx - 1]
 
-        print("[!] Неверный выбор.")
+        print(pick("[!] Неверный выбор.", "[!] Invalid choice."))

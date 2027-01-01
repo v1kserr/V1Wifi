@@ -11,6 +11,7 @@ from v1wifi.core import (
     set_monitor_mode,
     toggle_monitor_mode,
 )
+from v1wifi.i18n import pick
 from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, WHITE, YELLOW, print_box, print_gradient_banner, style
 
 BANNER = r'''
@@ -25,29 +26,32 @@ BANNER = r'''
 
 def main() -> None:
     """Отдельная функция переключения, включения и выключения режима мониторинга."""
-    print_gradient_banner(BANNER, "Включение и выключение режима мониторинга (Monitor / Managed)")
+    print_gradient_banner(BANNER, pick(
+        "Включение и выключение режима мониторинга (Monitor / Managed)",
+        "Enable, disable and toggle Monitor Mode (Monitor / Managed)",
+    ))
     config = load_config()
 
     interfaces = list_wireless_interfaces()
     if interfaces:
-        print(style("Текущие адаптеры:", WHITE))
+        print(style(pick("Текущие адаптеры:", "Current adapters:"), WHITE))
         for iface in interfaces:
             badge = style(iface.mode, GREEN if iface.mode == "monitor" else YELLOW)
             print(f"  ● {iface.name}: mode={badge}, mac={iface.mac or '-'}")
         print()
 
     rows = [
-        f"{style('[1]', MAGENTA)}  Переключить режим (Вкл / Выкл автоматически)",
-        f"{style('[2]', MAGENTA)}  Включить режим мониторинга (Monitor)",
-        f"{style('[3]', MAGENTA)}  Выключить режим мониторинга (Managed)",
-        f"{style('[4]', MAGENTA)}  Автоопределить адаптер и включить Monitor",
-        f"{style('[5]', MAGENTA)}  Остановить мешающие процессы (airmon-ng check kill)",
+        f"{style('[1]', MAGENTA)}  {pick('Переключить режим (Вкл / Выкл автоматически)', 'Toggle mode (On / Off automatically)')}",
+        f"{style('[2]', MAGENTA)}  {pick('Включить режим мониторинга (Monitor)', 'Enable Monitor mode')}",
+        f"{style('[3]', MAGENTA)}  {pick('Выключить режим мониторинга (Managed)', 'Disable Monitor mode (Managed)')}",
+        f"{style('[4]', MAGENTA)}  {pick('Автоопределить адаптер и включить Monitor', 'Auto-detect adapter and enable Monitor')}",
+        f"{style('[5]', MAGENTA)}  {pick('Остановить мешающие процессы (airmon-ng check kill)', 'Stop interfering processes (airmon-ng check kill)')}",
         "---",
-        f"{style('[0]', GRAY)}  Назад",
+        f"{style('[0]', GRAY)}  {pick('Назад', 'Back')}",
     ]
-    print_box("РЕЖИМ МОНИТОРИНГА", rows, width=72, border_color=CYAN)
+    print_box(pick("РЕЖИМ МОНИТОРИНГА", "MONITOR MODE"), rows, width=72, border_color=CYAN)
 
-    action = input(style("\n❯ Выберите действие [1]: ", CYAN)).strip() or "1"
+    action = input(style(pick("\n❯ Выберите действие [1]: ", "\n❯ Select action [1]: "), CYAN)).strip() or "1"
     if action == "0":
         return
 
@@ -55,14 +59,14 @@ def main() -> None:
         toggle_monitor_mode(config=config)
     elif action == "2":
         iface = choose_interface(
-            prompt="Выберите адаптер для включения monitor",
+            prompt=pick("Выберите адаптер для включения monitor", "Select adapter to enable monitor"),
             config_default=str(config.get("default_interface", "")),
             prefer_monitor=False,
         )
         set_monitor_mode(enable=True, iface_name=iface, config=config)
     elif action == "3":
         iface = choose_interface(
-            prompt="Выберите адаптер для выключения monitor (Managed)",
+            prompt=pick("Выберите адаптер для выключения monitor (Managed)", "Select adapter to disable monitor (Managed)"),
             config_default=str(config.get("default_interface", "")),
             prefer_monitor=True,
         )
@@ -72,7 +76,7 @@ def main() -> None:
     elif action == "5":
         run_bash("monitor", "3")
     else:
-        print("[!] Неверное действие.")
+        print(pick("[!] Неверное действие.", "[!] Invalid action."))
 
 
 if __name__ == "__main__":

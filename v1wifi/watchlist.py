@@ -18,6 +18,7 @@ from v1wifi.core import (
     scan_wifi_networks,
     send_desktop_notification,
 )
+from v1wifi.i18n import pick
 from v1wifi.oui import lookup_vendor
 from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, RED, WHITE, YELLOW, print_box, print_gradient_banner, style
 
@@ -135,23 +136,26 @@ def detect_anomalies(baseline: dict[str, object], current_networks: list[WifiNet
 
 def main() -> None:
     """Запускает базовый снимок эфира и периодический мониторинг аномалий."""
-    print_gradient_banner(BANNER, "Watchlist: мониторинг новых устройств и Rogue AP / Evil Twin")
+    print_gradient_banner(BANNER, pick(
+        "Watchlist: мониторинг новых устройств и Rogue AP / Evil Twin",
+        "Watchlist: Monitor New Devices & Rogue AP / Evil Twin",
+    ))
     config = load_config()
     reports_dir = ensure_dir(str(config.get("reports_dir", "reports")))
     baseline_path = reports_dir / "watchlist_baseline.json"
 
     rows = [
-        f"{style('[1]', MAGENTA)}  Запустить мониторинг (с загрузкой или созданием снимка)",
-        f"{style('[2]', MAGENTA)}  Пересоздать эталонный снимок эфира и запустить мониторинг",
+        f"{style('[1]', MAGENTA)}  {pick('Запустить мониторинг (с загрузкой или созданием снимка)', 'Start monitoring (load or create baseline)')}",
+        f"{style('[2]', MAGENTA)}  {pick('Пересоздать эталонный снимок эфира и запустить мониторинг', 'Recreate baseline snapshot and start monitoring')}",
         "---",
-        f"{style('[0]', GRAY)}  Назад",
+        f"{style('[0]', GRAY)}  {pick('Назад', 'Back')}",
     ]
     print_box("WATCHLIST / ROGUE AP", rows, width=72, border_color=CYAN)
-    action = input(style("\n❯ Выберите действие [1]: ", CYAN)).strip() or "1"
+    action = input(style(pick("\n❯ Выберите действие [1]: ", "\n❯ Select action [1]: "), CYAN)).strip() or "1"
     if action == "0":
         return
     if action not in {"1", "2"}:
-        print("[!] Неверное действие.")
+        print(pick("[!] Неверное действие.", "[!] Invalid action."))
         return
 
     iface = ensure_monitor_interface(config)
@@ -162,27 +166,33 @@ def main() -> None:
     if action == "1" and baseline_path.is_file():
         baseline = json.loads(baseline_path.read_text(encoding="utf-8"))
     else:
-        print("[*] Сбор эталонного снимка эфира...")
+        print(pick("[*] Сбор эталонного снимка эфира...", "[*] Capturing baseline spectrum snapshot..."))
         baseline = build_baseline(scan_wifi_networks(iface))
         baseline_path.write_text(json.dumps(baseline, ensure_ascii=False, indent=2), encoding="utf-8")
 
     aps_count = len(baseline.get("aps", {}))  # type: ignore[arg-type]
     cls_count = len(baseline.get("clients", []))  # type: ignore[arg-type]
-    print(style(f"[+] Базовый снимок готов: AP={aps_count}, клиентов={cls_count} ({baseline_path.name})", GREEN))
+    print(style(pick(
+        f"[+] Базовый снимок готов: AP={aps_count}, клиентов={cls_count} ({baseline_path.name})",
+        f"[+] Baseline ready: APs={aps_count}, clients={cls_count} ({baseline_path.name})",
+    ), GREEN))
 
-    raw_rounds = prompt_with_default("Количество циклов мониторинга (0 = непрерывно до Ctrl+C)", "3")
+    raw_rounds = prompt_with_default(pick(
+        "Количество циклов мониторинга (0 = непрерывно до Ctrl+C)",
+        "Monitoring cycles (0 = continuous until Ctrl+C)",
+    ), "3")
     max_rounds = parse_int_in_range(raw_rounds, 0, 1000) or 0
 
     round_num = 0
     try:
         while max_rounds == 0 or round_num < max_rounds:
             round_num += 1
-            print(style(f"\n[*] Цикл проверки #{round_num}...", CYAN))
+            print(style(pick(f"\n[*] Цикл проверки #{round_num}...", f"\n[*] Check cycle #{round_num}..."), CYAN))
             current = scan_wifi_networks(iface)
             alerts = detect_anomalies(baseline, current)
 
             if not alerts:
-                print(style("  ✓ Аномалий не обнаружено.", GREEN))
+                print(style(pick("  ✓ Аномалий не обнаружено.", "  ✓ No anomalies detected."), GREEN))
             else:
                 for alert in alerts:
                     color = RED if alert.severity == "HIGH" else (YELLOW if alert.severity == "WARN" else WHITE)
@@ -193,7 +203,7 @@ def main() -> None:
             if max_rounds == 0 or round_num < max_rounds:
                 time.sleep(2)
     except KeyboardInterrupt:
-        print("\n[*] Мониторинг Watchlist остановлен.")
+        print(pick("\n[*] Мониторинг Watchlist остановлен.", "\n[*] Watchlist monitoring stopped."))
 
 
 if __name__ == "__main__":
