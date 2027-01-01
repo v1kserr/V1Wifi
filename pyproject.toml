@@ -1,6 +1,6 @@
 [project]
 name = "v1wifi"
-version = "2.1.0"
+version = "2.2.0"
 description = "Консольный набор утилит для администрирования, диагностики и аудита беспроводных сетей 802.11"
 readme = "README.md"
 requires-python = ">=3.10"
