@@ -31,11 +31,14 @@ from v1wifi.core import (
     list_wireless_interfaces,
     load_config,
     run_bash,
+    save_config,
     scan_wifi_networks,
     set_monitor_mode,
     toggle_monitor_mode,
 )
+from v1wifi.i18n import SUPPORTED_LANGUAGES, normalize_language
 from v1wifi.oui import lookup_vendor
+from v1wifi.themes import THEMES, get_theme_tokens, normalize_theme
 from v1wifi.updater import check_for_updates
 
 _ACTION_LOCK = threading.Lock()
@@ -171,10 +174,14 @@ def _collect_state_payload(reports_dir: Path, captures_dir: Path, force_update: 
         )
     ] if captures_dir.is_dir() else []
 
+    cfg = load_config()
     latest_audit = _load_latest_audit_json(reports_dir)
     return {
         "version": __version__,
         "is_root": is_root(),
+        "language": normalize_language(str(cfg.get("language", "ru"))),
+        "theme": normalize_theme(str(cfg.get("ui_theme", "winter_concrete"))),
+        "themes": THEMES,
         "interfaces": interfaces,
         "update": upd,
         "networks": _LAST_SCAN_CACHE,
@@ -187,30 +194,34 @@ def _collect_state_payload(reports_dir: Path, captures_dir: Path, force_update: 
 
 
 def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str = "") -> str:
-    """Формирует интерактивный веб-интерфейс V1Wifi-UI в эстетике Winter Concrete."""
+    """Формирует интерактивный веб-интерфейс V1Wifi-UI с единой системой тем и RU/EN."""
     state = _collect_state_payload(reports_dir, captures_dir, force_update=False)
     initial_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
     ver = html.escape(__version__)
     root_label = "ROOT" if state["is_root"] else "USER"
+    t = get_theme_tokens(state["theme"])
 
     return f"""<!DOCTYPE html>
-<html lang="ru">
+<html lang="{html.escape(state['language'])}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>v1wifi // Winter Concrete v{ver}</title>
+<title>v1wifi // {html.escape(t['tag'])} v{ver}</title>
 <style>
   :root {{
-    --bg: #090a0d;
-    --surface: #111318;
-    --surface-2: #0c0d11;
+    --bg: {t['bg']};
+    --bg-radial: {t['bg_radial']};
+    --nav-bg: {t['nav_bg']};
+    --surface: {t['surface']};
+    --surface-2: {t['surface_2']};
     --surface-hover: #171a21;
-    --border: #22252e;
-    --border-strong: #323744;
-    --text: #eceef2;
-    --text-dim: #8b919e;
-    --text-muted: #5d6370;
-    --ice: #e8ecf2;
+    --border: {t['border']};
+    --border-strong: {t['border_strong']};
+    --text: {t['text']};
+    --text-dim: {t['text_dim']};
+    --text-muted: {t['text_muted']};
+    --ice: {t['ice']};
+    --ice-text: {t['ice_text']};
     --ice-hover: #ffffff;
     --ok: #86efac;
     --warn: #fcd34d;
@@ -221,7 +232,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   body {{
     margin: 0;
     min-height: 100vh;
-    background: radial-gradient(circle at 50% 0%, #13161d 0%, var(--bg) 62%);
+    background: radial-gradient(circle at 50% 0%, var(--bg-radial) 0%, var(--bg) 62%);
     color: var(--text);
     font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     font-size: 14px;
@@ -233,7 +244,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   /* Top Navbar */
   .navbar {{
     position: sticky; top: 0; z-index: 40;
-    background: rgba(11, 12, 16, 0.88);
+    background: var(--nav-bg);
     backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--border);
   }}
@@ -267,7 +278,7 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
   .btn:hover:not(:disabled) {{ background: #1c202a; border-color: #464d5e; }}
   .btn:disabled {{ opacity: 0.45; cursor: not-allowed; }}
   .btn-ice {{
-    background: var(--ice); color: #090a0d; border-color: var(--ice); font-weight: 600;
+    background: var(--ice); color: var(--ice-text); border-color: var(--ice); font-weight: 600;
   }}
   .btn-ice:hover:not(:disabled) {{ background: var(--ice-hover); border-color: var(--ice-hover); }}
   .btn-sm {{ padding: 4px 10px; font-size: 12px; border-radius: 7px; }}
@@ -405,7 +416,16 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
     </div>
     <div class="nav-right">
       <button class="btn btn-sm mono" onclick="openPalette()">⌕ Ctrl+K</button>
-      <button class="btn btn-ice btn-sm" onclick="runScan()">+ Скан</button>
+      <select id="theme-select" class="btn-sm" onchange="saveUiPrefs()" title="Тема оформления">
+        <option value="winter_concrete">Winter Concrete</option>
+        <option value="oled_black">OLED Black</option>
+        <option value="slate_blue">Slate Cyan</option>
+      </select>
+      <select id="lang-select" class="btn-sm mono" onchange="saveUiPrefs()" title="Язык / Language">
+        <option value="ru">RU</option>
+        <option value="en">EN</option>
+      </select>
+      <button id="btn-top-scan" class="btn btn-ice btn-sm" onclick="runScan()">+ Скан</button>
       <span id="update-pill" class="pill mono">...</span>
       <button class="btn btn-sm" onclick="checkUpdates(true)" title="Проверить обновления">↻</button>
       <span class="pill mono">{root_label}</span>
@@ -426,15 +446,15 @@ def render_dashboard_html(reports_dir: Path, captures_dir: Path, api_token: str 
         <span>802.11 AUDIT // WINTER CONCRETE</span>
         <span>BUILD {ver}</span>
       </div>
-      <h1 class="hero-title">Аудит Wi-Fi сетей, перехват Handshake и чистая диагностика без визуального шума.</h1>
-      <p class="hero-desc">
+      <h1 id="hero-title" class="hero-title">Аудит Wi-Fi сетей, перехват Handshake и чистая диагностика без визуального шума.</h1>
+      <p id="hero-desc" class="hero-desc">
         Локальная панель управления V1Wifi: автоматический перевод адаптера в режим мониторинга, скан эфира,
         проверка WPS Pixie Dust, очистка handshake и экспорт отчётов.
       </p>
       <div class="controls">
-        <button class="btn btn-ice" onclick="runScan()">+ Сканировать эфир</button>
-        <button class="btn" onclick="runAudit()">&gt;_ Запустить аудит</button>
-        <button class="btn" onclick="runChannels()">Анализ каналов</button>
+        <button id="btn-hero-scan" class="btn btn-ice" onclick="runScan()">+ Сканировать эфир</button>
+        <button id="btn-hero-audit" class="btn" onclick="runAudit()">&gt;_ Запустить аудит</button>
+        <button id="btn-hero-channels" class="btn" onclick="runChannels()">Анализ каналов</button>
       </div>
     </div>
 
@@ -714,8 +734,64 @@ function runWordlist() {{
   }});
 }}
 
+function saveUiPrefs() {{
+  return apiPost('/api/settings', {{
+    ui_theme: document.getElementById('theme-select').value,
+    language: document.getElementById('lang-select').value
+  }});
+}}
+
+const UI_TEXT = {{
+  ru: {{
+    heroTitle: 'Аудит Wi-Fi сетей, перехват Handshake и чистая диагностика без визуального шума.',
+    heroDesc: 'Локальная панель управления V1Wifi: автоматический перевод адаптера в режим мониторинга, скан эфира, проверка WPS Pixie Dust, очистка handshake и экспорт отчётов.',
+    scanBtn: '+ Сканировать эфир',
+    topScan: '+ Скан',
+    auditBtn: '>_ Запустить аудит',
+    chanBtn: 'Анализ каналов'
+  }},
+  en: {{
+    heroTitle: '802.11 Wi-Fi audit, Handshake capture and clean diagnostics without visual clutter.',
+    heroDesc: 'Local V1Wifi control panel: automatic monitor mode, spectrum scan, WPS Pixie Dust check, handshake cleaning and report export.',
+    scanBtn: '+ Scan Wi-Fi',
+    topScan: '+ Scan',
+    auditBtn: '>_ Run Audit',
+    chanBtn: 'Channel Load'
+  }}
+}};
+
+function applyThemeAndLang(s) {{
+  const themes = s.themes || {{}};
+  const t = themes[s.theme];
+  if (t) {{
+    const root = document.documentElement.style;
+    root.setProperty('--bg', t.bg);
+    root.setProperty('--bg-radial', t.bg_radial);
+    root.setProperty('--nav-bg', t.nav_bg);
+    root.setProperty('--surface', t.surface);
+    root.setProperty('--surface-2', t.surface_2);
+    root.setProperty('--border', t.border);
+    root.setProperty('--border-strong', t.border_strong);
+    root.setProperty('--text', t.text);
+    root.setProperty('--text-dim', t.text_dim);
+    root.setProperty('--text-muted', t.text_muted);
+    root.setProperty('--ice', t.ice);
+    root.setProperty('--ice-text', t.ice_text);
+  }}
+  document.getElementById('theme-select').value = s.theme || 'winter_concrete';
+  document.getElementById('lang-select').value = s.language || 'ru';
+  const txt = UI_TEXT[s.language] || UI_TEXT.ru;
+  document.getElementById('hero-title').textContent = txt.heroTitle;
+  document.getElementById('hero-desc').textContent = txt.heroDesc;
+  document.getElementById('btn-hero-scan').textContent = txt.scanBtn;
+  document.getElementById('btn-top-scan').textContent = txt.topScan;
+  document.getElementById('btn-hero-audit').textContent = txt.auditBtn;
+  document.getElementById('btn-hero-channels').textContent = txt.chanBtn;
+}}
+
 function renderAll() {{
   const s = CURRENT_STATE;
+  applyThemeAndLang(s);
   const upd = s.update || {{}};
   const pill = document.getElementById('update-pill');
   if (upd.update_available) {{
@@ -1072,6 +1148,23 @@ class _DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError(f"Словарь не найден: {wl_path}")
             _, _, msg = audit_handshake_with_wordlist(cap_path, wl_path)
             return msg
+
+        if path == "/api/settings":
+            updated_keys: list[str] = []
+            if "ui_theme" in data:
+                t_key = normalize_theme(str(data.get("ui_theme", "")))
+                cfg["ui_theme"] = t_key
+                updated_keys.append(f"ui_theme={t_key}")
+            if "language" in data:
+                lang = str(data.get("language", "")).strip().lower()
+                if lang not in SUPPORTED_LANGUAGES:
+                    raise ValueError("Поддерживаются только языки ru или en")
+                cfg["language"] = lang
+                updated_keys.append(f"language={lang}")
+            if not updated_keys:
+                raise ValueError("Нет параметров для сохранения")
+            save_config(cfg)
+            return f"Настройки сохранены: {', '.join(updated_keys)}"
 
         raise ValueError("Неизвестный API endpoint")
 

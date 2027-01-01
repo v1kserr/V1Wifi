@@ -1,5 +1,7 @@
 {
   "default_interface": "",
+  "language": "ru",
+  "ui_theme": "winter_concrete",
   "auto_select_adapter": true,
   "auto_enable_monitor": true,
   "auto_restore_managed": true,

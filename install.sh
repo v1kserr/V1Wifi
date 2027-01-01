@@ -14,6 +14,8 @@ SKIP_SYS_DEPS=0
 UNINSTALL_MODE=0
 AUTO_YES=0
 FORCE_MENU=0
+SELECTED_LANG=""
+SELECTED_THEME=""
 
 # Цвета терминала (отключаются автоматически при не-TTY или NO_COLOR)
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -47,6 +49,8 @@ usage() {
   --prefix <dir>     Директория установки (по умолчанию: /opt/v1wifi)
   --bin-dir <dir>    Директория для команды v1wifi (по умолчанию: /usr/local/bin)
   --no-system-deps   Пропустить установку системных пакетов (только .venv и команда v1wifi)
+  --lang <ru|en>     Задать язык интерфейса по умолчанию
+  --theme <key>      Задать тему V1Wifi-UI (winter_concrete, oled_black, slate_blue)
   --uninstall        Удалить глобальную команду v1wifi и установленную копию
   -h, --help         Показать эту справку
 EOF
@@ -81,6 +85,22 @@ while [ "$#" -gt 0 ]; do
             SKIP_SYS_DEPS=1
             AUTO_YES=1
             shift
+            ;;
+        --lang)
+            SELECTED_LANG="${2:-}"
+            case "$SELECTED_LANG" in
+                ru|en) ;;
+                *) echo "[!] Неизвестный язык '$SELECTED_LANG' (допустимо: ru, en)" >&2; exit 2 ;;
+            esac
+            shift 2
+            ;;
+        --theme)
+            SELECTED_THEME="${2:-}"
+            case "$SELECTED_THEME" in
+                winter_concrete|oled_black|slate_blue) ;;
+                *) echo "[!] Неизвестная тема '$SELECTED_THEME' (winter_concrete, oled_black, slate_blue)" >&2; exit 2 ;;
+            esac
+            shift 2
             ;;
         --uninstall)
             UNINSTALL_MODE=1
@@ -276,6 +296,58 @@ deploy_project_files() {
     mkdir -p "$INSTALL_DIR/captures" "$INSTALL_DIR/reports"
 }
 
+apply_ui_preferences() {
+    if [ -z "$SELECTED_LANG" ] && [ -z "$SELECTED_THEME" ]; then
+        return 0
+    fi
+    local cfg_file="$INSTALL_DIR/config.json"
+    [ -f "$cfg_file" ] || return 0
+    python3 - "$cfg_file" "$SELECTED_LANG" "$SELECTED_THEME" <<'PYEOF'
+import json, sys
+from pathlib import Path
+
+cfg_path = Path(sys.argv[1])
+lang, theme = sys.argv[2], sys.argv[3]
+data = json.loads(cfg_path.read_text(encoding="utf-8"))
+if lang:
+    data["language"] = lang
+if theme:
+    data["ui_theme"] = theme
+cfg_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+PYEOF
+    echo "[+] Настройки интерфейса применены в $cfg_file"
+}
+
+configure_prefs_interactive() {
+    echo ""
+    echo "Выберите язык интерфейса (Language):"
+    echo "  [1] Русский (ru)"
+    echo "  [2] English (en)"
+    read -r -p "❯ Язык [1]: " l_ans || true
+    case "${l_ans:-1}" in
+        2|en) SELECTED_LANG="en" ;;
+        *) SELECTED_LANG="ru" ;;
+    esac
+
+    echo ""
+    echo "Выберите тему V1Wifi-UI:"
+    echo "  [1] Winter Concrete (по умолчанию)"
+    echo "  [2] OLED Black"
+    echo "  [3] Slate Cyan"
+    read -r -p "❯ Тема [1]: " t_ans || true
+    case "${t_ans:-1}" in
+        2|oled_black) SELECTED_THEME="oled_black" ;;
+        3|slate_blue) SELECTED_THEME="slate_blue" ;;
+        *) SELECTED_THEME="winter_concrete" ;;
+    esac
+
+    if [ -f "$INSTALL_DIR/config.json" ]; then
+        apply_ui_preferences
+    else
+        echo "[*] Выбрано: язык=$SELECTED_LANG, тема=$SELECTED_THEME (будут применены при установке)."
+    fi
+}
+
 setup_python_venv() {
     if [ ! -d "$INSTALL_DIR" ] && [ "$LOCAL_MODE" -eq 0 ]; then
         deploy_project_files || return 1
@@ -375,6 +447,7 @@ install_all() {
         echo "[*] Установка системных пакетов пропущена (--no-system-deps)."
     fi
     deploy_project_files || return 1
+    apply_ui_preferences || true
     setup_python_venv || return 1
     install_global_launcher || return 1
 
@@ -423,6 +496,7 @@ print_installer_menu() {
         "$C_GREEN" "$C_RESET" "$C_BOLD" "$C_RESET"
     printf "  %s[7]%s Проверить готовность системы (диагностика --check)\n" "$C_CYAN" "$C_RESET"
     printf "  %s[8]%s Удалить V1Wifi (--uninstall)\n" "$C_RED" "$C_RESET"
+    printf "  %s[9]%s Выбрать язык (RU/EN) и тему V1Wifi-UI\n" "$C_MAGENTA" "$C_RESET"
     printf "  %s[0]%s Выход\n" "$C_DIM" "$C_RESET"
     echo "──────────────────────────────────────────────────────────────────────────"
 }
@@ -442,7 +516,12 @@ run_interactive_menu() {
             3) install_pkg_group extra || true ;;
             4) setup_python_venv || true ;;
             5) install_global_launcher || true ;;
-            6) install_all || true ;;
+            6)
+                if [ -t 0 ] && [ -z "$SELECTED_LANG" ] && [ -z "$SELECTED_THEME" ]; then
+                    configure_prefs_interactive || true
+                fi
+                install_all || true
+                ;;
             7)
                 if [ -x "$BIN_DIR/v1wifi" ]; then
                     "$BIN_DIR/v1wifi" --check || true
@@ -451,6 +530,7 @@ run_interactive_menu() {
                 fi
                 ;;
             8) do_uninstall || true ;;
+            9) configure_prefs_interactive || true ;;
             0)
                 echo "Выход из установщика."
                 return 0

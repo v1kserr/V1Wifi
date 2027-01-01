@@ -21,7 +21,9 @@ import v1wifi.audit as audit
 import v1wifi.channels as channels
 import v1wifi.core as core
 import v1wifi.handshake as handshake
+import v1wifi.i18n as i18n
 import v1wifi.oui as oui
+import v1wifi.themes as themes
 import v1wifi.ui as ui
 import v1wifi.updater as updater
 import v1wifi.watchlist as watchlist
@@ -256,7 +258,19 @@ class V1WifiModulesTests(unittest.TestCase):
             bin_dir = Path(td) / "bin"
 
             proc = subprocess.run(
-                ["bash", str(install_script), "--no-system-deps", "--prefix", str(prefix), "--bin-dir", str(bin_dir)],
+                [
+                    "bash",
+                    str(install_script),
+                    "--no-system-deps",
+                    "--lang",
+                    "en",
+                    "--theme",
+                    "oled_black",
+                    "--prefix",
+                    str(prefix),
+                    "--bin-dir",
+                    str(bin_dir),
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -265,6 +279,9 @@ class V1WifiModulesTests(unittest.TestCase):
             launcher = bin_dir / "v1wifi"
             self.assertTrue(launcher.is_file())
             self.assertTrue((prefix / ".venv" / "bin" / "python").is_file())
+            installed_cfg = json.loads((prefix / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(installed_cfg["language"], "en")
+            self.assertEqual(installed_cfg["ui_theme"], "oled_black")
 
             # Запуск из другой директории (/tmp), чтобы убедиться, что глобальная команда работает везде
             ver = subprocess.run(
@@ -416,9 +433,32 @@ class V1WifiModulesTests(unittest.TestCase):
                     with patch("v1wifi.handshake.audit_handshake_with_wordlist", return_value=(True, "12345678", "Найден пароль")):
                         resp = json.loads(opener.open(good_req).read().decode("utf-8"))
                         self.assertEqual(resp["message"], "Найден пароль")
+
+                    # POST /api/settings смена темы и языка
+                    with tempfile.TemporaryDirectory() as cfg_td:
+                        tmp_cfg = Path(cfg_td) / "config.json"
+                        tmp_cfg.write_text('{"language":"ru","ui_theme":"winter_concrete"}', encoding="utf-8")
+                        set_req = urllib.request.Request(
+                            f"http://127.0.0.1:{port}/api/settings",
+                            data=json.dumps({"ui_theme": "slate_blue", "language": "en"}).encode("utf-8"),
+                            headers={"Content-Type": "application/json", "X-V1Wifi-Token": token},
+                            method="POST",
+                        )
+                        with patch("v1wifi.web_report.load_config", return_value=core.load_config(tmp_cfg)), \
+                             patch("v1wifi.web_report.save_config") as mock_save:
+                            set_resp = json.loads(opener.open(set_req).read().decode("utf-8"))
+                            self.assertIn("slate_blue", set_resp["message"])
+                            mock_save.assert_called_once()
             finally:
                 srv.shutdown()
                 srv.server_close()
+
+    def test_i18n_and_themes_catalog(self) -> None:
+        self.assertEqual(i18n.tr("box_menu", "ru"), "ГЛАВНОЕ МЕНЮ")
+        self.assertEqual(i18n.tr("box_menu", "en"), "MAIN MENU")
+        self.assertEqual(i18n.normalize_language("de"), "ru")
+        self.assertEqual(themes.get_theme_tokens("oled_black")["bg"], "#000000")
+        self.assertEqual(themes.get_theme_tokens("unknown_theme")["tag"], "WINTER CONCRETE")
 
     def test_installer_interactive_menu_statuses_and_steps(self) -> None:
         install_script = core.PROJECT_ROOT / "install.sh"

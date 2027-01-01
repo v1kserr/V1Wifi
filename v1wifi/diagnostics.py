@@ -13,17 +13,15 @@ from v1wifi.core import (
     ensure_monitor_interface,
     get_phy_capabilities,
     is_root,
-    is_valid_channel,
-    is_valid_iface_name,
     is_valid_mac,
     list_wireless_interfaces,
     load_config,
     parse_int_in_range,
     prompt_with_default,
     run_bash,
-    save_config,
 )
-from v1wifi.ui import CYAN, GRAY, GREEN, MAGENTA, WHITE, YELLOW, print_box, style
+from v1wifi.settings import main as edit_settings_menu
+from v1wifi.ui import CYAN, GRAY, MAGENTA, print_box, style
 from v1wifi.web_report import serve_and_open_dashboard
 
 
@@ -144,76 +142,6 @@ def view_reports_and_logs() -> None:
     print(style(f"\n=== Содержимое {target.name} (последние 60 строк) ===", CYAN))
     for line in lines[-60:]:
         print(line)
-
-
-def edit_settings_menu() -> None:
-    """Интерактивно отображает и изменяет основные параметры config.json."""
-    editable: tuple[tuple[str, str, str], ...] = (
-        ("default_interface", "str", "Интерфейс по умолчанию (пусто = авто)"),
-        ("auto_select_adapter", "bool", "Автовыбор адаптера"),
-        ("auto_enable_monitor", "bool", "Автовключение режима monitor"),
-        ("auto_restore_managed", "bool", "Автовозврат managed и NetworkManager при выходе"),
-        ("auto_kill_conflicts", "bool", "Автоматически запускать airmon-ng check kill"),
-        ("enable_notifications", "bool", "Desktop-уведомления (notify-send)"),
-        ("check_updates_on_startup", "bool", "Проверять обновления при запуске"),
-        ("scan_band", "band", "Диапазон сканирования (bg / a / abg)"),
-        ("quick_scan_seconds", "int", "Время быстрого скана сетей (сек, 3-60)"),
-        ("pixie_timeout_seconds", "int", "Таймаут Pixie Dust на AP (сек, 10-180)"),
-        ("default_channel", "channel", "Канал по умолчанию (пусто или номер)"),
-    )
-
-    while True:
-        cfg = load_config()
-        print(style("\n=== Настройки config.json ===", WHITE))
-        for idx, (key, kind, label) in enumerate(editable, start=1):
-            val = cfg.get(key)
-            if kind == "bool":
-                val_str = style("Вкл", GREEN) if val else style("Выкл", YELLOW)
-            else:
-                val_str = str(val) if val != "" else style("<пусто>", GRAY)
-            print(f"  [{idx:>2}] {label:<50} = {val_str}")
-        print("  [ 0] Назад")
-
-        raw = input(style("\n❯ Выберите номер параметра для изменения: ", CYAN)).strip()
-        if raw == "0" or not raw:
-            return
-        idx = parse_int_in_range(raw, 1, len(editable))
-        if idx is None:
-            print("[!] Неверный номер.")
-            continue
-
-        key, kind, label = editable[idx - 1]
-        if kind == "bool":
-            cfg[key] = not bool(cfg.get(key, False))
-        elif kind == "band":
-            val = prompt_with_default(label, str(cfg.get(key, "bg"))).lower()
-            if val not in {"bg", "a", "abg"}:
-                print("[!] Допустимы только bg, a или abg.")
-                continue
-            cfg[key] = val
-        elif kind == "int":
-            min_v, max_v = (3, 60) if key == "quick_scan_seconds" else (10, 180)
-            val = prompt_with_default(label, str(cfg.get(key, min_v)))
-            parsed = parse_int_in_range(val, min_v, max_v)
-            if parsed is None:
-                print(f"[!] Укажите целое число от {min_v} до {max_v}.")
-                continue
-            cfg[key] = parsed
-        elif kind == "channel":
-            val = input(f"{label} (Enter = очистить): ").strip()
-            if val and not is_valid_channel(val):
-                print("[!] Некорректный номер канала.")
-                continue
-            cfg[key] = val
-        else:
-            val = input(f"{label} (Enter = очистить): ").strip()
-            if val and not is_valid_iface_name(val):
-                print("[!] Некорректное имя интерфейса.")
-                continue
-            cfg[key] = val
-
-        if save_config(cfg):
-            print(style(f"[+] Сохранено: {key} = {cfg[key]}", GREEN))
 
 
 def main() -> None:

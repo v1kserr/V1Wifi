@@ -26,6 +26,8 @@ CONFIG_PATH: Path = PROJECT_ROOT / "config.json"
 
 DEFAULT_CONFIG: dict[str, Any] = {
     "default_interface": "",
+    "language": "ru",
+    "ui_theme": "winter_concrete",
     "auto_select_adapter": True,
     "auto_enable_monitor": True,
     "auto_restore_managed": True,

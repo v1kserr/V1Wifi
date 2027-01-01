@@ -1,6 +1,12 @@
 # 📡 V1Wifi
 
-**Набор консольных утилит на Python и Bash для администрирования, диагностики и аудита беспроводных сетей 802.11.**
+[![CI](https://github.com/v1kserr/V1Wifi/actions/workflows/ci.yml/badge.svg)](https://github.com/v1kserr/V1Wifi/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/v1kserr/V1Wifi?label=Release)](https://github.com/v1kserr/V1Wifi/releases)
+[![Python](https://img.shields.io/badge/Python-3.10%2B-blue)](https://www.python.org/)
+[![Platform](https://img.shields.io/badge/Platform-Linux-lightgrey)](https://github.com/v1kserr/V1Wifi)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+
+**Набор консольных утилит на Python и Bash и локальный веб-интерфейс V1Wifi-UI для администрирования, диагностики и аудита беспроводных сетей 802.11.**
 
 > ⚠️ **Важно:** Инструмент предназначен исключительно для администрирования, диагностики и тестирования **собственных** беспроводных сетей или сетей, на аудит которых у вас есть явное разрешение владельца.
 
@@ -35,7 +41,8 @@
 8. **`v1wifi.audit`** — аудит безопасности Wi-Fi сетей (Open/WEP/WPA/WPA2/WPA3, PMF 802.11w, открытый WPS, вендор OUI) с экспортом отчёта в **JSON, Markdown и HTML**.
 9. **`v1wifi.watchlist`** — мониторинг эфира относительно базового снимка: обнаружение новых устройств/скрытых сетей и возможного Rogue AP / Evil Twin с desktop-уведомлениями.
 10. **`v1wifi.diagnostics`** — проверка прав `root`, возможностей `iw phy`, утилит, `rfkill`, тест инъекции, смена MAC, просмотр отчётов/логов и редактирование `config.json` из меню.
-11. **`v1wifi.web_report` (V1Wifi-UI)** — лёгкий веб-интерфейс в браузере (`v1wifi --web` / `--ui`) с управлением режимом `Monitor`, сканированием, анализом каналов, аудитом, проверкой обновлений и скачиванием отчётов/дампов.
+11. **`v1wifi.web_report` (V1Wifi-UI)** — лёгкий веб-интерфейс в браузере (`v1wifi --web` / `--ui`) с единой системой тем (`Winter Concrete`, `OLED Black`, `Slate Cyan`), переключением языка `RU / EN`, палитрой команд `Ctrl+K`, сканированием, аудитом, проверкой по словарю и скачиванием отчётов/дампов.
+12. **`v1wifi.settings`** — отдельный пункт настроек в меню (`v1wifi --settings`): смена языка (`ru` / `en`), темы V1Wifi-UI и всех параметров `config.json`.
 
 ---
 
@@ -45,10 +52,12 @@
 V1Wifi/
 ├── main.py             # Точка входа, главное меню и CLI-флаги (--check, --monitor, --channels)
 ├── bash.sh             # Bash-обработчик команд airmon/airodump/aireplay/airbase/wash/reaver
-├── install.sh          # Автоустановщик (пакеты, .venv и глобальная команда v1wifi)
+├── install.sh          # Автоустановщик (пакеты, .venv, язык/тема и глобальная команда v1wifi)
 ├── update.sh           # Отдельный скрипт обновления V1Wifi из Git
 ├── uninstall.sh        # Отдельный скрипт удаления V1Wifi и команды v1wifi
 ├── pyproject.toml      # Метаданные пакета v1wifi
+├── LICENSE             # Лицензия MIT
+├── CONTRIBUTING.md     # Гайд для контрибьюторов
 ├── config.json         # Именованные параметры, таймауты и автовозврат managed
 ├── requirements.txt    # Описание Python-зависимостей (только стандартная библиотека)
 ├── README.md
@@ -59,6 +68,9 @@ V1Wifi/
 └── v1wifi/             # Единый пакет Python-модулей
     ├── __init__.py
     ├── ui.py           # Терминальный интерфейс: ANSI-цвета, рамки, градиентные баннеры
+    ├── i18n.py         # Двуязычная локализация интерфейса (RU / EN)
+    ├── themes.py       # Единая система тем (Winter Concrete / OLED Black / Slate Cyan)
+    ├── settings.py     # Меню настроек config.json (язык, тема, параметры)
     ├── oui.py          # Определение производителя (OUI / Vendor lookup) по MAC-адресу
     ├── core.py         # Конфиг, логирование, автоадаптер, авто-monitor и выбор по номеру
     ├── monitor.py      # Включение/выключение и переключение режима мониторинга
@@ -83,6 +95,8 @@ V1Wifi/
 | Параметр | По умолчанию | Описание |
 | --- | --- | --- |
 | `default_interface` | `""` | Имя Wi-Fi адаптера по умолчанию (если пусто — автоопределение через `iw dev`) |
+| `language` | `"ru"` | Язык интерфейса (`"ru"` или `"en"`) |
+| `ui_theme` | `"winter_concrete"` | Тема V1Wifi-UI и HTML-отчётов (`winter_concrete`, `oled_black`, `slate_blue`) |
 | `auto_select_adapter` | `true` | Автоматически выбирать адаптер (приоритет: `monitor` -> USB -> встроенный) |
 | `auto_enable_monitor` | `true` | Автоматически переводить выбранный адаптер в режим `monitor` |
 | `auto_restore_managed` | `true` | Автоматически предлагать возврат адаптера в `managed` при выходе |
@@ -179,6 +193,7 @@ v1wifi
 
 ```bash
 sudo ./install.sh --yes             # полная автоустановка без интерактивного меню
+sudo ./install.sh --lang en --theme oled_black --yes  # сразу выбрать язык и тему UI
 sudo ./install.sh --local           # создать .venv в текущей папке репозитория
 sudo ./install.sh --no-system-deps  # без системных пакетов (только .venv и команда v1wifi)
 sudo ./update.sh                    # обновить V1Wifi из GitHub

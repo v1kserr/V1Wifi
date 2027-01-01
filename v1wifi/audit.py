@@ -19,6 +19,7 @@ from v1wifi.core import (
     warn_if_unsupported_band,
 )
 from v1wifi.oui import lookup_vendor
+from v1wifi.themes import get_theme_tokens
 from v1wifi.ui import CYAN, GREEN, RED, WHITE, YELLOW, print_gradient_banner, style
 from v1wifi.web_report import serve_and_open_dashboard
 from v1wifi.wps import WpsTarget, scan_wps_targets
@@ -150,7 +151,8 @@ def render_markdown_report(entries: list[NetworkAuditEntry], generated_at: str) 
 
 
 def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> str:
-    """Генерирует автономный HTML-отчёт аудита безопасности в стиле Winter Concrete."""
+    """Генерирует автономный HTML-отчёт аудита безопасности в выбранной теме (config.json)."""
+    t = get_theme_tokens(str(load_config().get("ui_theme", "winter_concrete")))
     risk_styles = {
         "CRITICAL": ("rgba(252,165,165,0.35)", "#fca5a5"),
         "HIGH": ("rgba(252,165,165,0.35)", "#fca5a5"),
@@ -160,7 +162,7 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
     }
     rows_html: list[str] = []
     for e in entries:
-        bdr, txt = risk_styles.get(e.risk, ("#323744", "#8b919e"))
+        bdr, txt = risk_styles.get(e.risk, (t["border_strong"], t["text_dim"]))
         rows_html.append(
             "<tr>"
             f"<td><span class='pill mono' style='border-color:{bdr};color:{txt}'>{html.escape(e.risk)}</span></td>"
@@ -170,7 +172,7 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
             f"<td class='mono'>{html.escape(e.channel)}</td>"
             f"<td class='mono'>{html.escape(e.encryption)}</td>"
             f"<td>{html.escape(e.wps_status)}</td>"
-            f"<td style='color:#8b919e'>{html.escape(e.recommendation)}</td>"
+            f"<td style='color:{t['text_dim']}'>{html.escape(e.recommendation)}</td>"
             "</tr>"
         )
 
@@ -181,27 +183,27 @@ def render_html_report(entries: list[NetworkAuditEntry], generated_at: str) -> s
 <meta charset="utf-8">
 <title>v1wifi // Отчёт аудита безопасности</title>
 <style>
-  body {{ font-family: Inter, system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 50% 0%, #13161d 0%, #090a0d 65%); color: #eceef2; margin: 0; padding: 28px; }}
+  body {{ font-family: Inter, system-ui, -apple-system, sans-serif; background: radial-gradient(circle at 50% 0%, {t['bg_radial']} 0%, {t['bg']} 65%); color: {t['text']}; margin: 0; padding: 28px; }}
   .wrap {{ max-width: 1200px; margin: 0 auto; }}
   .mono {{ font-family: "JetBrains Mono", ui-monospace, monospace; }}
-  .micro {{ font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: #5d6370; margin-bottom: 10px; }}
-  h1 {{ margin: 0 0 6px; font-size: 26px; color: #f8fafc; }}
-  .meta {{ color: #8b919e; margin-bottom: 20px; font-size: 13px; }}
+  .micro {{ font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: {t['text_muted']}; margin-bottom: 10px; }}
+  h1 {{ margin: 0 0 6px; font-size: 26px; color: {t['text']}; }}
+  .meta {{ color: {t['text_dim']}; margin-bottom: 20px; font-size: 13px; }}
   .cards {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 18px; }}
-  .card {{ background: #111318; border: 1px solid #22252e; border-radius: 12px; padding: 16px 20px; }}
-  .card span {{ color: #8b919e; font-size: 12px; display: block; }}
-  .card strong {{ font-size: 24px; color: #f8fafc; margin-top: 4px; display: block; }}
-  .panel {{ background: #111318; border: 1px solid #22252e; border-radius: 12px; padding: 18px; overflow-x: auto; }}
+  .card {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 12px; padding: 16px 20px; }}
+  .card span {{ color: {t['text_dim']}; font-size: 12px; display: block; }}
+  .card strong {{ font-size: 24px; color: {t['text']}; margin-top: 4px; display: block; }}
+  .panel {{ background: {t['surface']}; border: 1px solid {t['border']}; border-radius: 12px; padding: 18px; overflow-x: auto; }}
   table {{ width: 100%; border-collapse: collapse; }}
-  th, td {{ padding: 10px 12px; border-bottom: 1px solid #1b1e26; text-align: left; font-size: 13px; }}
-  th {{ color: #5d6370; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }}
+  th, td {{ padding: 10px 12px; border-bottom: 1px solid {t['border']}; text-align: left; font-size: 13px; }}
+  th {{ color: {t['text_muted']}; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; }}
   tr:last-child td {{ border-bottom: none; }}
-  .pill {{ display: inline-block; padding: 3px 9px; border-radius: 7px; font-size: 11px; border: 1px solid #323744; background: #14171e; }}
+  .pill {{ display: inline-block; padding: 3px 9px; border-radius: 7px; font-size: 11px; border: 1px solid {t['border_strong']}; background: {t['surface_2']}; }}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="micro mono">V1WIFI // WINTER CONCRETE · SECURITY AUDIT</div>
+  <div class="micro mono">V1WIFI // {html.escape(t['tag'])} · SECURITY AUDIT</div>
   <h1>Отчёт аудита безопасности 802.11</h1>
   <div class="meta mono">Сформирован: {html.escape(generated_at)}</div>
   <div class="cards">
